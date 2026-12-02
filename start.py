@@ -18,9 +18,25 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)           # папка, в которой лежит membrane_ui
-if ROOT not in sys.path:
-    sys.path.insert(0, ROOT)
+ROOT = os.path.dirname(HERE)           # папка, в которой лежит пульт
+PACKAGE = "membrane_ui"
+
+
+def load_package():
+    """Подключить пульт как пакет membrane_ui, как бы ни называлась его папка.
+
+    Модули пульта импортируют друг друга относительно (from . import config), поэтому
+    нужен пакет. Раньше имя пакета бралось из имени папки, и если папка называлась
+    иначе (клон репозитория, «...-main» из zip GitHub), import не находился.
+    """
+    import importlib.util
+    if PACKAGE in sys.modules:
+        return
+    spec = importlib.util.spec_from_file_location(
+        PACKAGE, os.path.join(HERE, "__init__.py"), submodule_search_locations=[HERE])
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[PACKAGE] = mod
+    spec.loader.exec_module(mod)
 
 REQUIRED = {             # модуль для import : пакет для pip
     "PyQt5": "PyQt5",
@@ -65,6 +81,7 @@ def ensure_dependencies() -> None:
 if __name__ == "__main__":
     os.chdir(ROOT)
     ensure_dependencies()
+    load_package()
     from membrane_ui.app import main
 
     args = [sys.argv[0]] + [a for a in sys.argv[1:] if a != "--fullscreen"]

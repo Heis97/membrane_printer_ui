@@ -13,9 +13,14 @@ import os
 import sys
 
 if __name__ == "__main__" and not __package__:      # запуск app.py напрямую (F5)
-    import importlib
-    sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    importlib.import_module("membrane_ui")
+    import importlib.util
+    _here = os.path.dirname(os.path.abspath(__file__))
+    if "membrane_ui" not in sys.modules:             # имя пакета не зависит от имени папки
+        _spec = importlib.util.spec_from_file_location(
+            "membrane_ui", os.path.join(_here, "__init__.py"), submodule_search_locations=[_here])
+        _mod = importlib.util.module_from_spec(_spec)
+        sys.modules["membrane_ui"] = _mod
+        _spec.loader.exec_module(_mod)
     __package__ = "membrane_ui"
 
 from PyQt5 import QtCore, QtGui, QtWidgets
