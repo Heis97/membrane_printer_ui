@@ -1,4 +1,4 @@
-"""Печать: загрузка программы, конвертация под контроллер, 3D/послойное превью, запуск."""
+"""Печать: загрузка программы, выбор головок, 3D/послойное превью, запуск."""
 from __future__ import annotations
 
 import os
@@ -13,7 +13,7 @@ from ..preview import TopView
 from ..protocol import Cmd
 from ..view3d import View3D
 from ..widgets import Card, ElidedLabel, Pill, Stepper, Tile, ValueLabel, button, label
-from .components import start_with_checks
+from .components import HeadChips, start_with_checks
 
 DUR = ("00 ч 00 мин", "00 мин 00 с")
 
@@ -172,13 +172,19 @@ class PrintPage(QtWidgets.QWidget):
         fc.add(fr)
         col.addWidget(fc)
 
+        hc = Card("Головки", "Выбранные печатают одновременно одну и ту же программу")
+        hc.add(HeadChips(ctx, size=62, caption=False))
+        self.heads_lbl = ElidedLabel("", "Muted")
+        hc.add(self.heads_lbl)
+        col.addWidget(hc)
+
         jc = Card("Выполнение")
         self.pill = Pill("Готов", "idle", reserve=Job.TITLES.values())
         jc.add_to_header(self.pill)
         self.chk_ready = QtWidgets.QCheckBox("Подложка установлена")
-        self.chk_auto = QtWidgets.QCheckBox("Автокалибровка")
-        self.chk_auto.setToolTip("Печать в системе координат AUTO: после смены головки шлюз калибрует "
-                                 "сопло лазерами, ноль — по подложке (G54). Выкл — ноль оператора (MANUAL)")
+        self.chk_auto = QtWidgets.QCheckBox("Поправки калибровки (AUTO)")
+        self.chk_auto.setToolTip("Печать в системе координат AUTO: Z каждой головки — с поправкой из "
+                                 "калибровки лазером, ноль — по подложке (G54). Выкл — ноль оператора (MANUAL)")
         self.chk_auto.setChecked(ctx.settings.autocalibration)
         self.chk_auto.toggled.connect(self._autocal)
         for w in (self.chk_ready, self.chk_auto):
@@ -188,7 +194,7 @@ class PrintPage(QtWidgets.QWidget):
         jc.add(self.bar)
         self.prog_lbl = ElidedLabel("—", "Muted")
         jc.add(self.prog_lbl)
-        self.b_start = button("▶  Старт", "primary", self._start)
+        self.b_start = button("▶  Старт", "go", self._start)
         self.b_start.setMinimumHeight(72)
         self.b_start.setStyleSheet("font-size:24px;")
         jc.add(self.b_start)
@@ -241,9 +247,8 @@ class PrintPage(QtWidgets.QWidget):
         self.views.setCurrentIndex(i)
         for j, b in enumerate(self.mode_btns):
             b.setChecked(i == j)
-        simple = getattr(self, "simple", False)
         for b in self.tb3d + [self.b_travel]:
-            b.setVisible(i == 0 and not (simple and (b is self.b_travel or b.text() in ("Спереди", "Сбоку"))))
+            b.setVisible(i == 0)
         self.b_below.setVisible(i == 1)
 
     def _travel(self):
@@ -304,9 +309,13 @@ class PrintPage(QtWidgets.QWidget):
             conv = p.conversion
             self.f_name.set_text(self.ctx.job.name)
             self.t_layers.set(str(n))
-            tools = ", ".join(f"T{t}" for t in dict.fromkeys(conv.tools)) or "текущая головка"
+            if p.sets_mask:
+                heads = "программа выбирает сама (" + ", ".join(
+                    ("T" + str(t)) for t in dict.fromkeys(conv.tools)) + (" M650" if "M650" in conv.passed else "") + ")"
+            else:
+                heads = f"выбранные: {config.mask_text(self.ctx.heads.mask)}"
             plates = ", ".join(f"G54 X{x}" for x in dict.fromkeys(conv.plates))
-            self.conv1.set_text(f"Головки: {tools}" + (f" · {plates}" if plates else ""))
+            self.conv1.set_text(f"Головки — {heads}" + (f" · {plates}" if plates else ""))
             if conv.notes:
                 self.conv2.set_text(f"⚠ {conv.notes[0]}" + (f" (+ ещё {len(conv.notes) - 1})" if len(conv.notes) > 1 else ""))
             elif conv.dropped:
@@ -367,18 +376,8 @@ class PrintPage(QtWidgets.QWidget):
         self.b_stop.setEnabled(active)
         if job.program:
             self.t_time.set(gcode.fmt_duration(job.total_estimate()))
+        k = len(config.heads_of(self.ctx.heads.mask))
+        self.heads_lbl.set_text(f"Печатают: {config.mask_text(self.ctx.heads.mask)}" if k else
+                                "Не выбрано ни одной головки")
         self.v2.update()
         self.v3.update()
-
-    def set_simple(self, on: bool):
-        """Простой режим: только 3D, без правки G-кода и служебных видов."""
-        self.simple = on
-        if on:
-            self._mode(0)
-        for b in self.mode_btns:
-            b.setVisible(not on)
-        self.b_gcode.setVisible(not on)
-        self.b_travel.setVisible(not on)
-        for b in self.tb3d:
-            if b.text() in ("Спереди", "Сбоку"):
-                b.setVisible(not on)

@@ -1,4 +1,4 @@
-"""Ручное управление: перемещение XYZ (удержанием или на шаг), скорость, ноль, выдавливание."""
+"""Ручное управление: каретка XY, Z выбранных головок или одной, выдавливание, зажимы, ноль."""
 from __future__ import annotations
 
 from PyQt5 import QtWidgets
@@ -7,7 +7,7 @@ from .. import config, extrusion
 from ..context import Ctx
 from ..protocol import Cmd, coord_system_name, coord_system_short
 from ..widgets import Card, ElidedLabel, HoldButton, JogPad, Segmented, Stepper, Tile, ValueLabel, button, label
-from .components import HeadCard, page_layout
+from .components import HeadCard, HeadChips, page_layout
 
 _XY_AXES = {0: ("X", 1), 1: ("X", -1), 2: ("Y", 1), 3: ("Y", -1)}     # код M611 → ось, знак
 
@@ -28,15 +28,16 @@ def jog_handlers(ctx: Ctx):
                 axis, sign = _XY_AXES[direction]
                 ctx.link.send_many(Cmd.jog_step(axis, sign * s.jog_step, s.jog_speed))
             return
-        ctx.link.send_many(Cmd.jog_xy_start(direction) if pressed else [Cmd.JOG_STOP])
+        ctx.link.send_many(Cmd.jog_start(direction) if pressed else [Cmd.JOG_STOP])
 
     def z(direction: int, pressed: bool):
+        """Z всех выбранных головок вместе (шлюз раздаёт Z по маске M650, каждой — с поправкой)."""
         s = ctx.settings
         if s.jog_mode == "step":
             if pressed and step_ok():
                 ctx.link.send_many(Cmd.jog_step("Z", direction * s.jog_step, s.jog_speed))
             return
-        ctx.link.send_many(Cmd.jog_z_start(direction) if pressed else [Cmd.JOG_STOP])
+        ctx.link.send_many(Cmd.jog_start(4 if direction > 0 else 5) if pressed else [Cmd.JOG_STOP])
 
     return xy, z
 
@@ -100,18 +101,27 @@ class JogSettings(QtWidgets.QWidget):
 
 
 class ExtrudeCard(Card):
-    """Ручная экструзия поршнем головки на сопле: расход в мл/мин, «пока держишь» или на объём.
+    """Ручная экструзия: расход в мл/мин, «пока держишь» или на объём.
 
-    Поршень двигает прошивка (M587 I7): скорость M, мм/с, и ход S, мм — от текущего положения.
-    Ход считается по объёму и шприцу головки, поэтому объём точный; время = объём / расход.
+    Кому: «Выбранные» — всем головкам из маски сразу (у каждой свой шприц — свой ход и скорость),
+    или одной головке. Поршни двигает прошивка напрямую: M587 I<мотор E> M<мм/с> S<ход мм>.
     """
 
     def __init__(self, ctx: Ctx):
         super().__init__("Экструзия")
         self.ctx = ctx
         s = ctx.settings
+        self.target = 0                                   # 0 — выбранные, 1..6 — одна головка
         self.info = ElidedLabel("", "Muted")
         self.add_to_header(self.info)
+
+        who = QtWidgets.QHBoxLayout()
+        who.setSpacing(16)
+        who.addWidget(label("Головки", "Muted"))
+        self.who = Segmented([("Выбранные", 0)] + [(str(n), n) for n in range(1, config.N_HEADS + 1)], 0)
+        self.who.changed.connect(self._who)
+        who.addWidget(self.who, 1)
+        self.add(who)
 
         top = QtWidgets.QHBoxLayout()
         top.setSpacing(16)
@@ -135,7 +145,7 @@ class ExtrudeCard(Card):
         self.volume = Segmented([(f"{v:g}", float(v)) for v in config.EXTRUDE_VOLUMES_UL], float(s.extrude_volume))
         self.volume.changed.connect(self._volume)
         mid.addWidget(self.volume, 3)
-        self.calc = ValueLabel("", "ход 0000.000 мм · 00 мин 00 с", "Muted")
+        self.calc = ValueLabel("", "00 мин 00 с на головку", "Muted")
         mid.addWidget(self.calc)
         self.add(mid)
 
@@ -143,58 +153,57 @@ class ExtrudeCard(Card):
         bot.setSpacing(10)
         self.b_out = HoldButton("▼  Выдавить", lambda p: self._press(p, 1))
         self.b_in = HoldButton("▲  Втянуть", lambda p: self._press(p, -1))
-        self.b_stop = button("■  Стоп", None, lambda: ctx.link.send(Cmd.E_STOP))
+        self.b_stop = button("■  Стоп", None, self._stop)
         for b in (self.b_out, self.b_in, self.b_stop):
             bot.addWidget(b, 1)
         self.add(bot)
 
-        ctx.link.state_changed.connect(lambda b, st: self._refresh() if b == 1 else None)
+        ctx.heads.mask_changed.connect(lambda _m: self._refresh())
         self._refresh()
 
-    # головка на сопле → шприц
-    def _head(self) -> int | None:
-        st = self.ctx.link.main
-        if not st.tools_known:
-            return 0                       # телеметрии о головках ещё нет — как раньше: головка 1
-        n = st.tool_active
-        return n - 1 if 1 <= n <= len(config.HEADS) else None
-
-    def _syringe(self) -> int:
-        i = self._head()
-        return self.ctx.settings.heads[i].syringe_ml if i is not None else 5
+    def _heads(self) -> list[int]:
+        return [self.target] if self.target else config.heads_of(self.ctx.heads.mask)
 
     def _refresh(self):
-        i = self._head()
-        ok = i is not None
+        heads = self._heads()
+        ok = bool(heads)
         if ok:
-            ml = self.ctx.settings.heads[i].syringe_ml
-            self.info.set_text(f"{config.HEADS[i]['name']} · шприц {ml} мл (Ø {extrusion.syringe_diameter(ml):g} мм)")
+            sy = sorted({self.ctx.settings.heads[n - 1].syringe_ml for n in heads})
+            self.info.set_text(f"Головки {', '.join(map(str, heads))} · шприц {', '.join(map(str, sy))} мл")
         else:
-            self.info.set_text("На сопле нет головки — задайте текущую")
+            self.info.set_text("Не выбрано ни одной головки")
         for b in (self.b_out, self.b_in):
             b.setEnabled(ok)
         vol_mode = self.ctx.settings.extrude_mode == "volume"
         self.volume.setEnabled(vol_mode)
         if ok and vol_mode:
-            ml = self._syringe()
             v, q = self.ctx.settings.extrude_volume, self.ctx.settings.extrude_rate
-            self.calc.setText(f"ход {extrusion.travel_mm(v, ml):.3f} мм · "
-                              f"{extrusion.fmt_duration(extrusion.duration_s(v, q))}")
+            self.calc.setText(f"{extrusion.fmt_duration(extrusion.duration_s(v, q))} на головку")
         else:
             self.calc.setText("")
 
     def _press(self, pressed: bool, direction: int):
         s = self.ctx.settings
-        ml = self._syringe()
-        speed = Cmd.e_speed(extrusion.speed_mm_s(s.extrude_rate, ml))
-        if s.extrude_mode == "volume":
-            if pressed:
-                self.ctx.link.send_many([speed, Cmd.e_move(direction * extrusion.travel_mm(s.extrude_volume, ml))])
+        heads = self._heads()
+        if s.extrude_mode == "volume" and not pressed:
             return
-        if pressed:
-            self.ctx.link.send_many([speed, Cmd.e_move(direction * Cmd.E_HOLD_TRAVEL)])
-        else:
-            self.ctx.link.send(Cmd.E_STOP)
+        if not pressed:
+            self._stop()
+            return
+        cmds = []
+        for n in heads:
+            ml = s.heads[n - 1].syringe_ml
+            v = extrusion.speed_mm_s(s.extrude_rate, ml)
+            dist = extrusion.travel_mm(s.extrude_volume, ml) if s.extrude_mode == "volume" else 100000.0
+            cmds += Cmd.head_e(n, direction * dist, v)
+        self.ctx.link.send_many(cmds)
+
+    def _stop(self):
+        self.ctx.link.send_many([Cmd.head_e_stop(n) for n in range(1, config.N_HEADS + 1)])
+
+    def _who(self, v):
+        self.target = int(v)
+        self._refresh()
 
     def _rate_preset(self, v: float):
         self.rate.set_value(v)
@@ -215,7 +224,7 @@ class ExtrudeCard(Card):
         self.ctx.settings.save()
         self._refresh()
 
-    def showEvent(self, e):                # шприц могли сменить на «Главной»
+    def showEvent(self, e):
         self._refresh()
         super().showEvent(e)
 
@@ -231,15 +240,14 @@ class ManualPage(QtWidgets.QWidget):
         row = QtWidgets.QHBoxLayout()
         row.setSpacing(20)
 
-        # Верхний ряд сделан низким, чтобы головки помещались без прокрутки (1920×1080):
-        # крестовина и настройки — рядом, а не друг под другом; X/Y/Z — в строку.
-        jog = Card("Перемещение")
-        jog.setToolTip("«Пока держишь» — сопло движется, пока кнопка нажата.\n"
-                       "«На шаг» — одно нажатие сдвигает сопло на выбранный шаг.")
+        jog = Card("Перемещение", "Z двигает все выбранные головки вместе")
+        jog.setToolTip("«Пока держишь» — каретка движется, пока кнопка нажата.\n"
+                       "«На шаг» — одно нажатие сдвигает на выбранный шаг.\n"
+                       "Z — все выбранные головки; Z одной головки — кнопки в её карточке.")
         xy, z = jog_handlers(ctx)
         jr = QtWidgets.QHBoxLayout()
         jr.setSpacing(16)
-        jr.addWidget(JogPad(xy, z, on_home=lambda: ctx.link.send(Cmd.HOME), size=104, compact=True))
+        jr.addWidget(JogPad(xy, z, on_home=lambda: ctx.link.send_many(Cmd.HOME), size=104, compact=True))
         jr.addWidget(JogSettings(ctx, stacked=True), 1)
         jog.add(jr)
         jog.body.addStretch(1)
@@ -255,34 +263,31 @@ class ManualPage(QtWidgets.QWidget):
             g.addWidget(t, 1)
         pos.add(g)
         res = "X -000.00  Y -000.00  Z -000.00"
-        self.m_lbl = ValueLabel("Машина: —", "Машина:      " + res, "Muted")
-        self.t_lbl = ValueLabel("Инструмент: —", "Инструмент: " + res, "Muted")
+        self.m_lbl = ValueLabel("Машина: —", "Машина: " + res, "Muted")
+        self.t_lbl = ValueLabel("Печать: —", "Печать:  " + res, "Muted")
         pos.add(self.m_lbl)
         pos.add(self.t_lbl)
         pos.body.addStretch(1)
-        pos.add(label("Ноль и базирование", "Muted"))
         zr = QtWidgets.QGridLayout()
         zr.setHorizontalSpacing(12)
         zr.setVerticalSpacing(12)
         zr.addWidget(button("Установить 0 здесь", None, lambda: ctx.link.send(Cmd.SET_ZERO)), 0, 0)
         zr.addWidget(button("Перейти в 0", None, lambda: ctx.link.send(Cmd.MOVE_TO_ZERO)), 0, 1)
         zr.addWidget(button("Сбросить ноль", None, ctx.link.reset_zero,
-                            "Ноль ручной СК активной головки — в ноль машины"), 1, 0)
-        zr.addWidget(button("⌂  Home — базирование", "primary", lambda: ctx.link.send(Cmd.HOME)), 1, 1)
-        # как в oct_ui: «Home manipulators» (M630) и «Home oscillators» (M634)
-        zr.addWidget(button("⌂  Дом манипуляторов", "primary", lambda: ctx.link.send(Cmd.HOME_MANIPULATORS),
-                            "Базирование обоих манипуляторов смены головок"), 2, 0)
-        zr.addWidget(button("⌂  Дом осцилляторов", "primary", lambda: ctx.link.send(Cmd.HOME_HOMOGENIZERS),
-                            "Базирование осцилляторов (гомогенизаторов)"), 2, 1)
+                            "Ноль ручной СК — в ноль машины"), 1, 0)
+        zr.addWidget(button("⌂  Home — базирование", "primary", lambda: ctx.link.send_many(Cmd.HOME)), 1, 1)
         pos.add(zr)
         row.addWidget(pos, 1)
         lay.addLayout(row)
 
-        heads = QtWidgets.QHBoxLayout()
-        heads.setSpacing(20)
-        for i in range(len(config.HEADS)):
-            heads.addWidget(HeadCard(ctx, i, compact=True, set_current=True, extrude=False))
-        lay.addLayout(heads)
+        heads = Card("Головки", "Цветные кнопки — какие головки печатают и двигаются по Z вместе")
+        heads.add(HeadChips(ctx, size=64))
+        grid = QtWidgets.QGridLayout()
+        grid.setSpacing(16)
+        for i in range(config.N_HEADS):
+            grid.addWidget(HeadCard(ctx, i + 1, compact=True, z_jog=True), i // 3, i % 3)
+        heads.add(grid)
+        lay.addWidget(heads)
         lay.addWidget(ExtrudeCard(ctx))
         lay.addStretch(1)
 
@@ -296,5 +301,5 @@ class ManualPage(QtWidgets.QWidget):
         self.tz.set(f"{st.z:.2f}")
         self.cs_lbl.setText(f"СК: {coord_system_short(st.coord_sys)}")
         self.cs_lbl.setToolTip(coord_system_name(st.coord_sys))
-        self.m_lbl.setText(f"Машина:      X {st.mx:.2f}  Y {st.my:.2f}  Z {st.mz:.2f}")
-        self.t_lbl.setText(f"Инструмент: X {st.tx:.2f}  Y {st.ty:.2f}  Z {st.tz:.2f}")
+        self.m_lbl.setText(f"Машина: X {st.mx:.2f}  Y {st.my:.2f}  Z {st.mz:.2f}")
+        self.t_lbl.setText(f"Печать:  X {st.tx:.2f}  Y {st.ty:.2f}  Z {st.tz:.2f}")

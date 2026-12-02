@@ -141,7 +141,7 @@ class StartupDialog(QtWidgets.QDialog):
         self.msg = label(gw.message or "Ожидание шлюза…", "CardHint", wrap=True)
         lay.addWidget(self.msg)
         self.leds = [Led("Шлюз tcp_to_udp работает"), Led("Связь пульта со шлюзом"),
-                     Led("Плата 1 (кинематика) на связи"), Led("Плата 2 (периферия) на связи")]
+                     Led("Плата 1 (X, Y, головки 1–3) на связи"), Led("Плата 2 (стол, головки 4–6) на связи")]
         for l in self.leds:
             lay.addWidget(l)
         self.time_lbl = label("", "Muted")

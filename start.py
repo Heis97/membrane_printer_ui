@@ -1,8 +1,8 @@
-"""Запуск пульта управления биопринтером.
+"""Запуск пульта мембранного биопринтера 3dbio.
 
 Откройте этот файл в Visual Studio Code и нажмите F5.
 Виртуальное окружение не нужно: при первом запуске недостающие библиотеки
-(PyQt5, opencv-python, numpy) ставятся в тот Python, которым запущен файл.
+(PyQt5, numpy, opencv-python) ставятся в тот Python, которым запущен файл.
 
 Режим запуска меняется константами ниже. Ключи командной строки: --demo — симулятор,
 --fullscreen — на весь экран (так запускает ярлык на рабочем столе).
@@ -18,14 +18,14 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)           # папка, в которой лежит bioprint_ui
+ROOT = os.path.dirname(HERE)           # папка, в которой лежит membrane_ui
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 REQUIRED = {             # модуль для import : пакет для pip
     "PyQt5": "PyQt5",
     "numpy": "numpy",
-    "cv2": "opencv-python",
+    "cv2": "opencv-python",     # генератор: нарезка STL-моделей
 }
 
 
@@ -57,15 +57,15 @@ def ensure_dependencies() -> None:
     still = _missing()
     if "PyQt5" in still:
         sys.exit("Не удалось установить PyQt5. Выполните в терминале:\n"
-                 f'  "{sys.executable}" -m pip install PyQt5 opencv-python numpy')
+                 f'  "{sys.executable}" -m pip install PyQt5 numpy opencv-python')
     if still:
-        print(f"Без {', '.join(still)} камеры работать не будут, остальное — работает.")
+        print(f"Не удалось установить: {', '.join(still)} — без него не будет работать нарезка STL в генераторе.")
 
 
 if __name__ == "__main__":
     os.chdir(ROOT)
     ensure_dependencies()
-    from bioprint_ui.app import main
+    from membrane_ui.app import main
 
     args = [sys.argv[0]] + [a for a in sys.argv[1:] if a != "--fullscreen"]
     if DEMO and "--demo" not in args:

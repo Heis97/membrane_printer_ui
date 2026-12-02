@@ -1,4 +1,4 @@
-"""Калибровка и сервис: базирование, дельта, стол по 3 точкам, подключение."""
+"""Калибровка и сервис: высоты сопел лазером, базирование, подключение."""
 from __future__ import annotations
 
 import os
@@ -6,32 +6,12 @@ import os
 from PyQt5 import QtWidgets
 from PyQt5.QtCore import Qt
 
+from .. import config, printer_settings
 from ..context import Ctx
 from ..protocol import Cmd
-from ..theme import C
-from .. import config
-from ..widgets import Card, JogPad, Led, Segmented, ToggleButton, Tile, ValueLabel, button, label
-from .components import page_layout
-from .manual import JogSettings, jog_handlers
-
-
-class StepBadge(QtWidgets.QLabel):
-    def __init__(self, n: int):
-        super().__init__(str(n))
-        self.setFixedSize(44, 44)
-        self.setAlignment(Qt.AlignCenter)
-        self.set_done(False)
-
-    def theme_changed(self):
-        self.set_done(self._done)
-
-    def set_done(self, done: bool):
-        self._done = done
-        bg, fg = (C["ok"], "#FFFFFF") if done else (C["surface2"], C["muted"])
-        self.setStyleSheet(f"background:{bg}; color:{fg}; border-radius:22px; font-size:20px; font-weight:700;"
-                           f"border:1px solid {C['border']};")
-        if done:
-            self.setText("✓")
+from ..theme import C, head_color, styled
+from ..widgets import Card, Led, ToggleButton, ValueLabel, button, label
+from .components import HeadChips, page_layout
 
 
 class CalibrationPage(QtWidgets.QWidget):
@@ -44,77 +24,57 @@ class CalibrationPage(QtWidgets.QWidget):
         row = QtWidgets.QHBoxLayout()
         row.setSpacing(20)
 
-        # ── калибровка стола ──
-        bed = Card("Калибровка плоскости стола",
-                   "Подведите сопло к каждой из трёх точек стола кнопками перемещения и нажмите «Запомнить». "
-                   "Затем нажмите «Рассчитать».")
-        body = QtWidgets.QHBoxLayout()
-        body.setSpacing(28)
-        xy, z = jog_handlers(ctx)
-        jcol = QtWidgets.QVBoxLayout()
-        jcol.setSpacing(14)
-        jcol.addWidget(JogPad(xy, z, size=120))
-        jcol.addWidget(JogSettings(ctx))
-        jcol.addStretch(1)
-        body.addLayout(jcol)
-        steps = QtWidgets.QVBoxLayout()
-        steps.setSpacing(14)
-        self.badges = []
-        for i in range(3):
-            r = QtWidgets.QHBoxLayout()
-            b = StepBadge(i + 1)
-            self.badges.append(b)
-            r.addWidget(b)
-            r.addWidget(label(f"Точка {i + 1}"), 1)
-            r.addWidget(button("Запомнить", None, lambda n=i: self._remember(n)))
-            steps.addLayout(r)
-        self.pos_lbl = ValueLabel("X 0.00   Y 0.00   Z 0.00", "X -000.00   Y -000.00   Z -000.00", "Muted")
-        steps.addWidget(self.pos_lbl)
-        steps.addStretch(1)
-        fin = QtWidgets.QHBoxLayout()
-        fin.addWidget(button("Рассчитать", "primary", self._compute))
-        fin.addWidget(button("Сбросить", None, self._reset))
-        steps.addLayout(fin)
-        body.addLayout(steps, 1)
-        bed.add(body)
-        row.addWidget(bed, 3)
+        # ── высоты сопел ──
+        nz = Card("Высоты сопел — лазер",
+                  "Луч идёт вдоль X. Каретка подводит головку к лучу, Z опускается, пока сопло его не перекроет. "
+                  "Поправка — высота сопла относительно головки 1; при печати шлюз добавляет её к Z каждой головки.")
+        top = QtWidgets.QHBoxLayout()
+        self.led_laser = Led("Луч лазера: нет данных")
+        top.addWidget(self.led_laser, 1)
+        top.addWidget(button("Обновить поправки", None, lambda: ctx.link.send(Cmd.REQUEST_OFFSETS),
+                             "Запросить у шлюза текущие поправки (main M652)"))
+        nz.add(top)
+        grid = QtWidgets.QGridLayout()
+        grid.setHorizontalSpacing(18)
+        grid.setVerticalSpacing(10)
+        for c, t in enumerate(("Головка", "Поправка Z, мм", "Состояние", "", "")):
+            grid.addWidget(label(t, "TileName"), 0, c)
+        self.rows = []
+        for i in range(config.N_HEADS):
+            n = i + 1
+            name = label(config.HEADS[i]["name"])
+            styled(name, lambda k=i: f"font-weight:700; color:{head_color(k)}; font-size:20px;")
+            val = ValueLabel("—", "-0.0000", "MidValue", Qt.AlignRight | Qt.AlignVCenter)
+            state = ValueLabel("нет данных", "задана вручную", "Muted")
+            b_cal = button("Калибровать", "primary", lambda k=n: self._calibrate(k),
+                           f"Калибровка высоты сопла головки {n} лазером (main M631 {n})")
+            b_set = button("✎", None, lambda k=n: self._edit(k), "Задать поправку вручную (main M651)")
+            b_set.setFixedWidth(72)
+            for c, w in enumerate((name, val, state, b_cal, b_set)):
+                grid.addWidget(w, n, c)
+            self.rows.append((val, state))
+        grid.setColumnStretch(2, 1)
+        nz.add(grid)
+        nz.add(label("Калибровать выбранные головки по очереди:", "Muted"))
+        nz.add(HeadChips(ctx, size=56, caption=False))
+        br = QtWidgets.QHBoxLayout()
+        br.addWidget(button("Калибровать выбранные", "go", lambda: self._calibrate(0)))
+        br.addStretch(1)
+        nz.add(br)
+        row.addWidget(nz, 3)
 
-        # ── базирование ──
+        # ── базирование и настройки ──
         mech = Card("Кинематика")
         self.led_home = Led("Home выполнен")
-        self.led_delta = Led("Дельта откалибрована")
         mech.add(self.led_home)
-        mech.add(self.led_delta)
-        mech.add(button("⌂  Home — базирование", "primary", lambda: ctx.link.send(Cmd.HOME)))
-        mech.add(button("Home — тест", None, lambda: ctx.link.send(Cmd.HOME_TEST)))
-        mech.add(button("Калибровка дельты", None, self._delta))
-        mech.add(button("Загрузить настройки в контроллер", None, lambda: ctx.link.send(Cmd.LOAD_SETTINGS)))
+        mech.add(button("⌂  Home — базирование", "primary", lambda: ctx.link.send_many(Cmd.HOME),
+                        "Обе платы: X, Y, Z1–Z6, стол"))
+        mech.add(button("Загрузить настройки в контроллер", None, lambda: ctx.link.send(Cmd.LOAD_SETTINGS),
+                        "Шлюз перечитывает settings_printer.json и отправляет настройки моторов на платы"))
+        mech.add(button("Настройки принтера…", None, lambda: printer_settings.open_dialog(self, ctx),
+                        "Правка settings_printer.json шлюза"))
         mech.body.addStretch(1)
-        right = QtWidgets.QVBoxLayout()
-        right.setSpacing(20)
-        right.addWidget(mech)
-
-        # ── инструмент (головка на сопле) — как блок инструментов в String_line4 ──
-        tool = Card("Инструмент")
-        tool.add(label("Текущий инструмент", "Muted"))
-        self.tool_seg = Segmented([(f"Головка {i + 1}", i + 1) for i in range(len(config.HEADS))])
-        self.tool_seg.changed.connect(lambda n: ctx.link.send(Cmd.set_active_tool(n)))
-        self.tool_seg.setToolTip("Задать текущий инструмент (main M639) — без движения")
-        tool.add(self.tool_seg)
-        tool.add(label("Сменить инструмент", "Muted"))
-        takes = QtWidgets.QHBoxLayout()
-        takes.setSpacing(10)
-        for i in range(len(config.HEADS)):
-            takes.addWidget(button(f"Взять {i + 1}", None, lambda n=i + 1: self._take(n),
-                                   f"Сопло отдаст текущую головку в свободный манипулятор и возьмёт головку {i + 1}"))
-        tool.add(takes)
-        tool.add(button("Отдать текущий", None, self._drop,
-                        "Сопло отдаст текущую головку в свободный манипулятор"))
-        self.tool_lbl = ValueLabel("На сопле: —   ·   Л: —   П: —",
-                                   "На сопле: 0   ·   Л: 0   П: 0", "Muted")
-        tool.add(self.tool_lbl)
-        right.addWidget(tool)
-        row.addLayout(right, 2)
+        row.addWidget(mech, 1)
         lay.addLayout(row)
 
         # ── подключение ──
@@ -153,40 +113,40 @@ class CalibrationPage(QtWidgets.QWidget):
 
         ctx.link.state_changed.connect(self._on_state)
         ctx.link.homed_changed.connect(lambda ok: self.led_home.set(ok))
+        ctx.link.offsets_changed.connect(self._on_offsets)
+        self._on_offsets(ctx.link.offsets, ctx.link.calibrated)
 
-    def _remember(self, n: int):
-        self.ctx.link.send(Cmd.bed_point(n))
-        self.badges[n].set_done(True)
-
-    def _compute(self):
-        self.ctx.link.send(Cmd.BED_COMPUTE)
-
-    def _reset(self):
-        self.ctx.link.send(Cmd.BED_RESET)
-        for i, b in enumerate(self.badges):
-            b.setText(str(i + 1))
-            b.set_done(False)
-
-    def _take(self, n: int):
+    def _calibrate(self, n: int):
+        what = f"головки {n}" if n else f"головок {config.mask_text(self.ctx.heads.mask)}"
+        if not n and not self.ctx.heads.mask:
+            QtWidgets.QMessageBox.warning(self, "Калибровка", "Не выбрана ни одна головка.")
+            return
         r = QtWidgets.QMessageBox.question(
-            self, "Смена инструмента",
-            f"Взять головку {n}?\nСопло поедет к манипуляторам. Убедитесь, что рабочая зона свободна.")
+            self, "Калибровка сопел",
+            f"Калибровка высоты сопла {what} лазером.\n\nКаретка поедет к лучу, головки опустятся по Z. "
+            f"Убедитесь, что рабочая зона свободна и шприцы зажаты.")
         if r == QtWidgets.QMessageBox.Yes:
-            self.ctx.link.send(Cmd.take_tool(n))
+            self.ctx.link.send(Cmd.calibrate(n))
 
-    def _drop(self):
-        r = QtWidgets.QMessageBox.question(
-            self, "Смена инструмента",
-            "Отдать текущую головку в манипулятор?\nСопло поедет к манипуляторам.")
-        if r == QtWidgets.QMessageBox.Yes:
-            self.ctx.link.send(Cmd.DROP_TOOL)
+    def _edit(self, n: int):
+        cur = self.ctx.link.offsets[n - 1]
+        v, ok = QtWidgets.QInputDialog.getDouble(
+            self, "Поправка Z", f"Головка {n}: поправка Z относительно головки 1, мм",
+            cur if cur is not None else 0.0, -20.0, 20.0, 4)
+        if ok:
+            self.ctx.link.send(Cmd.set_offset(n, v))
+            self.ctx.link.send(Cmd.REQUEST_OFFSETS)
 
-    def _delta(self):
-        r = QtWidgets.QMessageBox.question(
-            self, "Калибровка дельты",
-            "Запустить автоматическую калибровку дельта-кинематики?\nУбедитесь, что рабочая зона свободна.")
-        if r == QtWidgets.QMessageBox.Yes:
-            self.ctx.link.send(Cmd.DELTA_CALIBRATE)
+    def _on_offsets(self, offs, calibrated):
+        for i, (val, state) in enumerate(self.rows):
+            v = offs[i] if offs and len(offs) > i else None
+            val.setText("—" if v is None else f"{v:+.4f}")
+            if v is None:
+                state.setText("нет данных")
+            elif calibrated >> i & 1:
+                state.setText("откалибрована ✓")
+            else:
+                state.setText("задана вручную")
 
     def _apply(self, on_reconnect):
         s = self.ctx.settings
@@ -225,11 +185,8 @@ class CalibrationPage(QtWidgets.QWidget):
 
     def _on_state(self, board, st):
         if board == 1:
-            self.led_delta.set(bool(st.delta_calib))
-            if st.tools_known:
-                t = lambda v: str(v) if v else "—"
-                self.tool_lbl.setText(f"На сопле: {t(st.tool_active)}   ·   "
-                                      f"Л: {t(st.tool_manip_left)}   П: {t(st.tool_manip_right)}")
-                if st.tool_active != self.tool_seg.value():
-                    self.tool_seg.set_value(st.tool_active or None)
-            self.pos_lbl.setText(f"X {st.x:.2f}   Y {st.y:.2f}   Z {st.z:.2f}")
+            beam = st.laser()
+            text = {None: "Луч лазера: нет данных", True: "Луч лазера: цел", False: "Луч лазера: перекрыт"}[beam]
+            self.led_laser.set(beam is True, warn=beam is False)
+            if self.led_laser.lbl.text() != text:
+                self.led_laser.lbl.setText(text)

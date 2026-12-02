@@ -9,7 +9,7 @@
 (см. ANALYSIS.md). Доступна только остановка — M700: шлюз останавливает обе платы
 и пропускает остаток программы (M597 2 остановил бы только текущий участок).
 
-Шлюз исполняет программу участками: паузы G4, нагрев, вентиляторы делят её на части,
+Шлюз исполняет программу участками: паузы G4, нагрев, смена головок (M650, T) делят её на части,
 и между участками кольцевой буфер ненадолго выключается. Поэтому «печать закончена»
 считается, только когда принтер простаивает дольше IDLE_DONE_S.
 """
@@ -21,9 +21,9 @@ import time
 import numpy as np
 from PyQt5 import QtCore
 
-from . import gcode
+from . import config, gcode
 from .printer import PrinterLink
-from .protocol import Cmd, emergency_stop_sequence
+from .protocol import Cmd, emergency_stop_sequence, stop_sequence
 
 MATCH_TOL_MM = 1.5          # насколько сопло может отстоять от траектории
 SEARCH_WINDOW = 600         # сколько отрезков вперёд искать текущий
@@ -64,13 +64,18 @@ class Job(QtCore.QObject):
 
     # --- программа ---
     def load_text(self, text: str, path: str = "", title: str = ""):
-        self.program = gcode.parse(text)
+        self.program = gcode.parse(text, self.link.settings.print_mask)
         self.path = path
         self.title = title
         self.fraction, self.line_no = 0.0, -1
         self._build_geom()
         self._set_status(self.IDLE)
         self.program_changed.emit(self.program)
+
+    def reparse(self):
+        """Выбор головок изменился — пересобрать превью (цвет и копии зависят от маски)."""
+        if self.program and not self.active:
+            self.load_text(self.program.text, self.path, self.title)
 
     def load_file(self, path: str):
         text = ""
@@ -105,67 +110,13 @@ class Job(QtCore.QObject):
     def active(self) -> bool:
         return self.status in (self.LOADING, self.PRINTING)
 
-    def tool_plan(self, skip_lines: tuple = ()) -> list[tuple[int, int, str, bool]]:
-        """Проверка всех T программы по текущей раскладке головок — так, как их выполнит шлюз (M620).
-
-        → [(индекс строки, головка, что случится, шлюз упадёт)]. Логика M620: сначала текущая головка
-        отдаётся в свободный манипулятор (левый, а если свободен и правый — правый); если свободного
-        нет — шлюз пишет «Нет свободного места» и останавливает программу. Затем головка берётся из
-        манипулятора, в котором она была ДО отдачи; если её там нет (на сопле, в гомогенизаторе,
-        не установлена) — шлюз падает (AddRange(null)).
-        """
-        p, st = self.program, self.link.main
-        if not p or not p.tool_changes or not st.tools_known:
-            return []
-        left, right, active = st.tool_manip_left, st.tool_manip_right, st.tool_active
-        out = []
-        for idx, n in p.tool_changes:
-            if idx in skip_lines:
-                continue
-            if n <= 0:
-                out.append((idx, n, "T0 шлюз не поддерживает", True))
-                break
-            pre_left, pre_right = left, right
-            if active:
-                if right == 0:
-                    right = active
-                elif left == 0:
-                    left = active
-                else:
-                    out.append((idx, n, f"нет свободного манипулятора для головки {active} — "
-                                        f"шлюз остановит программу", False))
-                    break
-            if pre_left == n:
-                left = 0
-            elif pre_right == n:
-                right = 0
-            else:
-                where = "уже на сопле" if active == n else "не в манипуляторе"
-                out.append((idx, n, f"головка {n} {where} — шлюз упадёт с ошибкой", True))
-                break
-            active = n
-        return out
-
-    def first_tool_conflict(self) -> int | None:
-        """Номер головки, если программа начинается с T этой же головки, а она уже на сопле.
-
-        Шлюз на такой T отдаёт головку в манипулятор и падает (берёт «ничего»), поэтому
-        пульт предупреждает до старта.
-        """
-        p, st = self.program, self.link.main
-        if p and p.first_tool is not None and st.tools_known and st.tool_active == p.first_tool:
-            return p.first_tool
-        return None
-
     def start(self, skip_lines: tuple = ()):
-        """Старт. Перед программой — флаги, как в String_line4: автокалибровка (M641),
-        подъём крышки (M643), коэффициенты скорости и подачи (M618, M617).
-        skip_lines — индексы строк exec_lines, которые оператор разрешил не отправлять.
-        """
+        """Старт. Перед программой: какие головки печатают (M650), система координат (M641),
+        коэффициенты скорости и подачи (M618, M617)."""
         if not self.program or not self.program.exec_lines or self.active:
             return
         s = self.link.settings
-        self.link.send_many([Cmd.autocalibration(s.autocalibration), Cmd.cover_lift(s.cover_lift),
+        self.link.send_many([Cmd.print_mask(s.print_mask), Cmd.autocalibration(s.autocalibration),
                              Cmd.speed_factor(s.speed_pct), Cmd.extrusion_factor(s.flow_pct)])
         self._seg = 0
         self._seg_t = 0.0
@@ -184,7 +135,7 @@ class Job(QtCore.QObject):
 
     def stop(self):
         self.link.flush()
-        self.link.send(Cmd.PROGRAM_STOP)
+        self.link.send_many(stop_sequence())
         self._stop_again()
         if self.active:
             self.finished_at = time.time()
@@ -232,9 +183,9 @@ class Job(QtCore.QObject):
         if board != 1 or self.status != self.PRINTING or self._geom is None:
             return
         st2 = self.link.states.get(2)
-        # Флаг «ждём температуру» платы 2 прошивка не сбрасывает, пока нагрев включён, поэтому
-        # он учитывается, только если в программе есть M190 и она ещё не дошла до конца.
-        wait_heat = (st2 is not None and st2.waiting_temp and self.program is not None
+        # «ждём температуру» учитывается, только если в программе есть M190 и она не дошла до конца
+        stb = self.link.states.get(config.BED_BOARD)
+        wait_heat = (stb is not None and stb.waiting_temp and self.program is not None
                      and self.program.has_m190 and self.fraction < 0.999)
         busy = bool(st.ring_buf_en or st.moving_kinem or st.waiting_time
                     or (st2 is not None and st2.moving) or wait_heat)

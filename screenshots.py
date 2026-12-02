@@ -1,6 +1,6 @@
 """Автосъёмка экранов для руководства пользователя.
 
-    python -m bioprint_ui --screenshots [папка]
+    python -m membrane_ui --screenshots [папка]
 
 Пульт запускается в демо-режиме (без принтера и без шлюза, пароль не спрашивается),
 сам обходит все экраны и основные окна, сохраняет снимки PNG в папку и закрывается.
@@ -44,7 +44,6 @@ class Shooter(QtCore.QObject):
         self.saved: list[str] = []
         self.errors: list[str] = []
         self.theme0 = theme.THEME
-        self.mode0 = ctx.settings.ui_mode
         self.steps = self._plan()
 
     # ── план съёмки: (имя файла, действие перед снимком, что снимать) ──
@@ -61,27 +60,30 @@ class Shooter(QtCore.QObject):
             gen._regen()
             gen._to_print()
 
+        def demo_print():
+            """Генератор → печать → калибровка головок в демо, чтобы на экранах были данные."""
+            for n in (1, 2, 3):
+                self.ctx.heads.set_clamp(n, True)
+            to_print()
+
         return [
             ("01_vhod", None, lambda: auth.PasswordDialog(self.ctx.settings, auth.PasswordDialog.LOGIN)),
-            ("02_glavnaya_bez_zadaniya", lambda: w.set_ui_mode("extended", save=False) or w.go("home"), w),
+            ("02_glavnaya_bez_zadaniya", page("home"), w),
             ("03_generator", page("gen"), w),
-            ("04_pechat", to_print, w),
+            ("04_pechat", demo_print, w),
             ("05_pechat_gkod", None, lambda: _gcode_dialog(p["print"], self.ctx)),
             ("06_glavnaya", page("home"), w),
             ("07_ruchnoe", page("manual"), w),
-            ("08_periferiya", page("periph"), w),
-            ("09_kalibrovka", page("calib"), w),
-            ("10_kamery", page("cams"), w),
+            ("08_stol_gidravlika", page("table"), w),
+            ("09_kalibrovka", lambda: (self.ctx.link.send("main M631 0"), w.go("calib")), w),
+            ("10_kalibrovka_gotovo", page("calib"), w),
             ("11_konsol", page("console"), w),
             ("12_nastroyki_printera", None, lambda: _printer_settings_dialog(w, self.ctx)),
             ("13_o_programme", None, lambda: _about_dialog(w)),
             ("14_zavershenie_raboty", None, lambda: _power_dialog(w, self.ctx)),
             ("15_podklyuchenie", None, lambda: _startup_dialog(w, self.ctx)),
-            ("16_prostoy_glavnaya", lambda: (w.set_ui_mode("simple", save=False), w.go("home")), w),
-            ("17_prostoy_generator", page("gen"), w),
-            ("18_prostoy_pechat", page("print"), w),
-            ("19_temnaya_tema", lambda: (w.set_ui_mode("extended", save=False), w.set_theme("dark", save=False),
-                                         w.go("home")), w),
+            ("16_temnaya_tema", lambda: (w.set_theme("dark", save=False), w.go("home")), w),
+            ("17_temnaya_ruchnoe", page("manual"), w),
         ]
 
     def start(self):
@@ -163,7 +165,6 @@ class Shooter(QtCore.QObject):
     def _finish(self):
         try:
             self.win.set_theme(self.theme0, save=False)
-            self.win.set_ui_mode(self.mode0, save=False)
         except Exception:
             pass
         report = os.path.join(self.out, "otchet.txt")

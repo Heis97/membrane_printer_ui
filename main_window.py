@@ -5,20 +5,18 @@ import subprocess
 import sys
 import time
 
-from PyQt5 import QtCore, QtWidgets
+from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import Qt
 
 from . import config, theme
 from .context import Ctx
 from .job import Job
 from .pages.calibration import CalibrationPage
-from .pages.cameras import CamerasPage
 from .pages.console import ConsolePage
 from .pages.generator import GeneratorPage
 from .pages.home import HomePage
-from .pages.simple_home import SimpleHomePage
 from .pages.manual import ManualPage
-from .pages.periphery import PeripheryPage
+from .pages.table_page import TablePage
 from .pages.components import page_scroll
 from .pages.print_page import PrintPage
 from .widgets import Pill, ValueLabel, button, label
@@ -30,9 +28,8 @@ NAV = [
     ("print", "▶", "Печать"),
     ("gen", "▦", "Генератор"),
     ("manual", "✥", "Ручное"),
-    ("periph", "◎", "Периферия"),
+    ("table", "◎", "Стол и гидравлика"),
     ("calib", "⚙", "Калибровка"),
-    ("cams", "◉", "Камеры"),
     ("console", "≡", "Консоль"),
 ]
 
@@ -112,6 +109,11 @@ class AboutDialog(QtWidgets.QDialog):
         lay.setContentsMargins(36, 30, 36, 30)
         lay.setSpacing(18)
         lay.addWidget(label("О программе", "DialogTitle"))
+        logo = QtWidgets.QLabel()
+        pm = QtGui.QPixmap(theme.LOGO_FULL)
+        if not pm.isNull():
+            logo.setPixmap(pm.scaledToWidth(480, Qt.SmoothTransformation))
+        lay.addWidget(logo)
         bar = QtWidgets.QFrame()
         bar.setObjectName("BrandBar")
         bar.setFixedHeight(5)
@@ -123,6 +125,8 @@ class AboutDialog(QtWidgets.QDialog):
         form.addWidget(label(config.APP_NAME, "CardTitle"), 0, 1)
         form.addWidget(label("Версия", "Muted"), 1, 0)
         form.addWidget(label(config.APP_VERSION, "CardTitle"), 1, 1)
+        form.addWidget(label("Принтер", "Muted"), 2, 0)
+        form.addWidget(label(config.APP_SUBTITLE, "CardTitle"), 2, 1)
         form.setColumnStretch(1, 1)
         lay.addLayout(form)
         ok = button("Закрыть", "primary", self.accept)
@@ -157,8 +161,15 @@ class MainWindow(QtWidgets.QWidget):
         sl = QtWidgets.QVBoxLayout(side)
         sl.setContentsMargins(16, 22, 16, 18)
         sl.setSpacing(6)
-        sl.addWidget(label("БИОПРИНТЕР", "Brand"))
-        sl.addWidget(label("ПАК трёхмерной биопечати", "BrandSub"))
+        logo = QtWidgets.QLabel()
+        logo.setObjectName("Logo")
+        pm = QtGui.QPixmap(theme.LOGO)
+        if not pm.isNull():
+            logo.setPixmap(pm.scaledToWidth(170, Qt.SmoothTransformation))
+        else:
+            logo.setText(config.APP_NAME)
+        sl.addWidget(logo)
+        sl.addWidget(label(config.APP_SUBTITLE, "BrandSub"))
         sl.addSpacing(14)
         bar = QtWidgets.QFrame()
         bar.setObjectName("BrandBar")
@@ -176,6 +187,7 @@ class MainWindow(QtWidgets.QWidget):
         for key, icon, text in NAV:
             b = QtWidgets.QPushButton(f"{icon}    {text}")
             b.setObjectName("NavButton")
+            b.setProperty("nav", key)
             b.setCheckable(True)
             b.setFocusPolicy(Qt.NoFocus)
             b.clicked.connect(lambda _=False, k=key: self.go(k))
@@ -219,7 +231,7 @@ class MainWindow(QtWidgets.QWidget):
         self.mode_lbl = label("", "BrandSub")
         self.mode_lbl.setWordWrap(True)
         sl.addWidget(self.mode_lbl)
-        self.clock = label("", "Brand")
+        self.clock = label("", "Clock")
         # высота строки по шрифту — часы не обрезаются, даже если панели не хватает места
         self.clock.ensurePolished()
         self.clock.setMinimumHeight(self.clock.fontMetrics().height() + 8)
@@ -249,24 +261,25 @@ class MainWindow(QtWidgets.QWidget):
         for r in (self.r_x, self.r_y, self.r_z, self.r_t):
             tl.addWidget(r)
         stop = button("■  Стоп", "stop", self.stop,
-                      "Остановить программу печати и перемещение сопла")
+                      "Остановить программу печати и движение обеих плат")
         estop = button("АВАРИЙНЫЙ\nСТОП", "estop", self.emergency_stop,
-                       "Остановить программу, все оси периферии и выключить нагрев стола")
+                       "Остановить программу и все оси, выключить нагрев стола, насосы и клапаны")
         tl.addWidget(stop)
         tl.addWidget(estop)
         right.addWidget(top)
+        line = QtWidgets.QFrame()
+        line.setObjectName("TopBarLine")
+        line.setFixedHeight(4)
+        right.addWidget(line)
 
         self.stack = QtWidgets.QStackedWidget()
-        self.cams = CamerasPage(ctx)
         self.pages = {
             "home": HomePage(ctx),
-            "home_simple": SimpleHomePage(ctx),
             "print": PrintPage(ctx),
             "gen": GeneratorPage(ctx),
             "manual": ManualPage(ctx),
-            "periph": PeripheryPage(ctx),
+            "table": TablePage(ctx),
             "calib": CalibrationPage(ctx, self.reconnect),
-            "cams": self.cams,
             "console": ConsolePage(ctx),
         }
         self.wraps = {}
@@ -296,7 +309,6 @@ class MainWindow(QtWidgets.QWidget):
         t.timeout.connect(lambda: self.clock.setText(time.strftime("%H:%M")))
         t.start(1000)
         self.clock.setText(time.strftime("%H:%M"))
-        ctx.set_ui_mode = self.set_ui_mode
         ctx.set_theme = self.set_theme
         self._theme_btn_text()
         # Пульт подключается к шлюзу ещё во время ввода пароля — раньше, чем создано это окно,
@@ -310,38 +322,16 @@ class MainWindow(QtWidgets.QWidget):
         self._conn_timer.start(500)
         self._conn_refresh()
         self._mode()
-        self.set_ui_mode(ctx.settings.ui_mode, save=False)
-
-    SIMPLE_NAV = ("home", "print", "gen", "manual", "console")
-
-    def set_ui_mode(self, mode: str, save: bool = True):
-        """Простой / Расширенный интерфейс."""
-        simple = mode == "simple"
-        self.simple = simple
-        if save:
-            self.ctx.settings.ui_mode = mode
-            self.ctx.settings.save()
-        for key, b in self.nav_buttons.items():
-            b.setVisible(not simple or key in self.SIMPLE_NAV)
-        for page in self.pages.values():
-            if hasattr(page, "set_simple"):
-                page.set_simple(simple)
-        cur = self.stack.currentWidget()
-        key = next((k for k, w in self.wraps.items() if w is cur), "home")
-        key = "home" if key == "home_simple" else key
-        self.go(key if (not simple or key in self.SIMPLE_NAV) else "home")
+        self.go("home")
 
     def go(self, key: str):
-        if key == "home" and getattr(self, "simple", False):
-            page = self.pages["home_simple"]
-            self.stack.setCurrentWidget(self.wraps["home_simple"])
-            self.nav_buttons["home"].setChecked(True)
-            self.page_title.setText(page.title)
-            return
         page = self.pages[key]
         self.stack.setCurrentWidget(self.wraps[key])
         self.nav_buttons[key].setChecked(True)
         self.page_title.setText(page.title)
+        col = theme.NAV_COLORS.get(key)
+        # заголовок — цветом раздела, как метка в меню
+        self.page_title.setStyleSheet(f"color: {col};" if col else "")
 
     def set_theme(self, name: str, save: bool = True):
         """Светлая / тёмная тема — на лету, без перезапуска."""
@@ -364,9 +354,10 @@ class MainWindow(QtWidgets.QWidget):
         self.ctx.job.stop()
 
     def emergency_stop(self):
-        """Аварийный стоп: программа, все оси периферии и нагрев стола."""
+        """Аварийный стоп: программа, все оси обеих плат, нагрев стола, насосы и клапаны."""
         self.ctx.job.emergency_stop()
         self.ctx.bed.force_off()
+        self.ctx.hydro.all_off()
 
     def show_toast(self, text: str, ms: int = 3000):
         self.toast.setText(text)
@@ -418,11 +409,14 @@ class MainWindow(QtWidgets.QWidget):
             state = ("Нет связи", "danger", "Нет подключения к шлюзу tcp_to_udp")
         elif link.is_demo:
             state = ("Демо", "warn", "Демо-режим: симулятор вместо принтера")
-        elif time.monotonic() - link.last_rx.get(1, 0) > NO_TELEMETRY_S:
-            state = ("Нет данных", "warn", "Шлюз на связи, но телеметрия от платы 1 не приходит:\n"
-                                           "проверьте питание плат и сеть 192.168.10.x")
         else:
-            state = ("На связи", "ok", "Шлюз и плата 1 на связи")
+            now = time.monotonic()
+            lost = [b for b in config.BOARDS if now - link.last_rx.get(b, 0) > NO_TELEMETRY_S]
+            if lost:
+                state = ("Нет данных", "warn", f"Шлюз на связи, но нет телеметрии от плат(ы) {', '.join(map(str, lost))}:\n"
+                                               "проверьте питание плат и сеть 192.168.10.x")
+            else:
+                state = ("На связи", "ok", "Шлюз и обе платы на связи")
         if state != getattr(self, "_conn_state", None):
             self._conn_state = state
             self.conn_pill.set(state[0], state[1])
@@ -436,11 +430,10 @@ class MainWindow(QtWidgets.QWidget):
             self.r_x.v.setText(f"{st.x:.2f}")
             self.r_y.v.setText(f"{st.y:.2f}")
             self.r_z.v.setText(f"{st.z:.2f}")
-        if board == config.TEMP_SOURCE_BOARD:
+        if board == config.BED_BOARD:
             self.r_t.v.setText(f"{self.ctx.link.bed_temp():.0f}")
 
     def closeEvent(self, e):
-        self.cams.stop()
         self.ctx.link.stop()
         if self.ctx.settings.gateway_stop_on_exit:
             self.ctx.gateway.stop(any_instance=True)

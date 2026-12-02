@@ -2,10 +2,10 @@
 
 Проще всего — открыть start.py в VS Code и нажать F5.
 Из командной строки (из корня репозитория):
-    python -m bioprint_ui            — подключение к контроллеру
-    python -m bioprint_ui --demo     — встроенный симулятор без железа
-    python -m bioprint_ui --window   — в окне (по умолчанию на весь экран)
-    python -m bioprint_ui --screenshots [папка] — автосъёмка всех экранов для руководства
+    python -m membrane_ui            — подключение к контроллеру
+    python -m membrane_ui --demo     — встроенный симулятор без железа
+    python -m membrane_ui --window   — в окне (по умолчанию на весь экран)
+    python -m membrane_ui --screenshots [папка] — автосъёмка всех экранов для руководства
 """
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ import sys
 if __name__ == "__main__" and not __package__:      # запуск app.py напрямую (F5)
     import importlib
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    importlib.import_module("bioprint_ui")
-    __package__ = "bioprint_ui"
+    importlib.import_module("membrane_ui")
+    __package__ = "membrane_ui"
 
 from PyQt5 import QtCore, QtGui, QtWidgets
 

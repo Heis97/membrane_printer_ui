@@ -1,108 +1,138 @@
-"""Оформление в фирменном стиле Университета МИСИС.
+"""Оформление в фирменном стиле 3dbio (3D Bioprinting Solutions).
 
-Источник: «Руководство по использованию фирменного стиля» (misis.ru/university/rebranding).
-  Голубой       #37EBFF  — цвет фирменного градиента
-  Синий         #0541F0  — цвет фирменного градиента
-  Тёмно-синий   #0A1E64  — фоновый цвет
-  Тёмно-серый   #505569  — основной цвет текста
-  Белый         #FFFFFF  — основной фоновый цвет
-Шрифты: Nekst (заголовки), TT Norms Pro (текст) — коммерческие; для цифровых и
-офисных материалов брендбук допускает Tahoma. Интерфейс берёт первый
-установленный шрифт из списков ниже.
+Источник: логотип 3dbio и презентация «3DBio Food Proteintech».
+Логотип — радужный градиент слева направо; цвета сняты с него:
+  салатовый   #B7CE02      зелёный     #2CA949      бирюзовый #1CA0A4
+  голубой     #2299D6      сиреневый   #9E5FA2      малиновый #E3007D
+  красный     #E72B3D      оранжевый   #F07C06      жёлтый    #F9D510
+Текст в презентации — тёмно-серый на белом, заголовки — синий #0070C0.
+Шрифты презентации: Open Sans / Calibri; интерфейс берёт первый установленный.
 
-Статусные цвета (зелёный, оранжевый, красный) — функциональные, для безопасности.
+Цветной интерфейс: у каждого раздела свой цвет из радуги логотипа (NAV_COLORS), у каждой
+головки — свой (HEAD_COLORS). Статусные цвета (зелёный, оранжевый, красный) — функциональные,
+для безопасности: «Стоп» и аварийный стоп всегда красные/оранжевые.
 """
 import os
 
 from PyQt5 import QtGui, QtWidgets, sip
 
-BODY_FONTS = ["TT Norms Pro", "Tahoma", "Segoe UI", "DejaVu Sans", "Arial"]
-HEAD_FONTS = ["Nekst", "TT Norms Pro", "Tahoma", "Segoe UI", "DejaVu Sans", "Arial"]
+BODY_FONTS = ["Open Sans", "Segoe UI", "Calibri", "Tahoma", "DejaVu Sans", "Arial"]
+HEAD_FONTS = ["Open Sans", "Segoe UI Semibold", "Segoe UI", "Calibri", "Tahoma", "DejaVu Sans", "Arial"]
 
-_CHECK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "check.svg").replace("\\", "/")
+_ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+_CHECK = os.path.join(_ASSETS, "check.svg").replace("\\", "/")
+LOGO = os.path.join(_ASSETS, "logo.png")
+LOGO_FULL = os.path.join(_ASSETS, "logo_full.png")
 
 BRAND = {
-    "cyan": "#37EBFF",
-    "blue": "#0541F0",
-    "navy": "#0A1E64",
-    "gray": "#505569",
-    "white": "#FFFFFF",
+    "lime": "#B7CE02",
+    "green": "#2CA949",
+    "teal": "#1CA0A4",
+    "blue": "#2299D6",
+    "violet": "#9E5FA2",
+    "magenta": "#E3007D",
+    "red": "#E72B3D",
+    "orange": "#F07C06",
+    "yellow": "#F9D510",
+    "ink": "#3F403F",        # текст презентации
+    "title": "#0070C0",      # заголовки презентации
 }
+
+# Радуга логотипа — для полос, прогресса, активных элементов
+GRADIENT = ("qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #B7CE02, stop:0.18 #2CA949, "
+            "stop:0.36 #1CA0A4, stop:0.5 #2299D6, stop:0.64 #9E5FA2, stop:0.78 #E3007D, "
+            "stop:0.9 #F07C06, stop:1 #F9D510)")
+# Холодная часть радуги — под белый текст (на жёлтом белый не читается)
+GRADIENT_COOL = ("qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #2CA949, stop:0.5 #2299D6, "
+                 "stop:1 #9E5FA2)")
 
 LIGHT = {
-    "bg": "#F1F4FA",
+    "bg": "#F5F6F8",
     "surface": "#FFFFFF",
-    "surface2": "#F4F6FB",
-    "border": "#D8DEEB",
-    "text": BRAND["gray"],          # основной текст
-    "strong": BRAND["navy"],        # заголовки и значения
-    "muted": "#858AA0",
-    "accent": BRAND["blue"],
-    "accent_hover": "#0433C4",
-    "accent_soft": "#E3EAFF",
-    "cyan": BRAND["cyan"],
-    "nav": BRAND["navy"],
-    "nav_text": "#AEBCE3",
-    "ok": "#159A67",
-    "ok_soft": "#DDF4EA",
-    "warn": "#D08300",
-    "warn_soft": "#FCF0D9",
-    "danger": "#E0312B",
-    "danger_hover": "#B8241F",
-    "danger_soft": "#FCE3E1",
-    "disabled": "#BCC3D3",
-    "idle_soft": "#E8ECF1",
-    "grid": "#EDF0F4",          # сетка стола в превью
-    "grid3d": "#E2E7F1",        # сетка стола в 3D
-    "guide": "#C5CCD6",         # перекрестие нуля
-    "travel": "#B7BFCA",        # холостые перемещения
-    "marker_bg": "#FFFFFF",     # заливка маркера сопла
-    "cam_bg": "#0F1720",
+    "surface2": "#F3F4F7",
+    "border": "#E0E3EA",
+    "text": "#4A4C52",
+    "strong": "#26272B",
+    "muted": "#8A8E99",
+    "accent": "#1A8BCB",         # голубой логотипа, чуть темнее — белый текст читается
+    "accent_hover": "#1474AB",
+    "accent_soft": "#E2F1FA",
+    "nav": "#FFFFFF",
+    "nav_text": "#55585F",
+    "nav_hover": "#F1F2F5",
+    "ok": "#1E9A45",
+    "ok_soft": "#E1F4E7",
+    "warn": "#D97706",
+    "warn_soft": "#FDF0DC",
+    "danger": "#E0313F",
+    "danger_hover": "#B9222F",
+    "danger_soft": "#FCE4E6",
+    "disabled": "#C3C7D0",
+    "idle_soft": "#ECEEF2",
+    "grid": "#EEF0F4",
+    "grid3d": "#E4E7EE",
+    "guide": "#C9CDD6",
+    "travel": "#B9BEC9",
+    "marker_bg": "#FFFFFF",
+    "cam_bg": "#101318",
 }
 
-# Тёмная тема: фон — фирменный тёмно-синий МИСИС, акценты ярче для контраста
 DARK = {
-    "bg": "#07122F",
-    "surface": "#0E1C45",
-    "surface2": "#15265A",
-    "border": "#263A78",
-    "text": "#C3CCE8",
-    "strong": "#F2F5FF",
-    "muted": "#8D99C4",
-    "accent": "#3D6BFF",
-    "accent_hover": "#2A55E6",
-    "accent_soft": "#1D3180",
-    "cyan": BRAND["cyan"],
-    "nav": "#040B22",
-    "nav_text": "#AEBCE3",
-    "ok": "#2BC48A",
-    "ok_soft": "#0F3B34",
-    "warn": "#F2A93B",
-    "warn_soft": "#3D300F",
-    "danger": "#FF4D46",
-    "danger_hover": "#D93A34",
-    "danger_soft": "#461A22",
-    "disabled": "#44508A",
-    "idle_soft": "#1B2A5E",
-    "grid": "#172A60",
-    "grid3d": "#1C3068",
-    "guide": "#3B4F8F",
-    "travel": "#56659C",
-    "marker_bg": "#0E1C45",
-    "cam_bg": "#030916",
+    "bg": "#15171C",
+    "surface": "#1E2128",
+    "surface2": "#262A33",
+    "border": "#333845",
+    "text": "#C9CCD4",
+    "strong": "#F4F5F7",
+    "muted": "#8C92A0",
+    "accent": "#2EA3E3",
+    "accent_hover": "#1C8BC8",
+    "accent_soft": "#183447",
+    "nav": "#101216",
+    "nav_text": "#B4B8C2",
+    "nav_hover": "#1C1F26",
+    "ok": "#34C06A",
+    "ok_soft": "#16331F",
+    "warn": "#F5A524",
+    "warn_soft": "#3A2C12",
+    "danger": "#FF4B57",
+    "danger_hover": "#D9343F",
+    "danger_soft": "#43191E",
+    "disabled": "#4A505E",
+    "idle_soft": "#2A2E38",
+    "grid": "#23262E",
+    "grid3d": "#2A2E37",
+    "guide": "#454B59",
+    "travel": "#5B6170",
+    "marker_bg": "#1E2128",
+    "cam_bg": "#08090B",
 }
 
 THEMES = {"light": LIGHT, "dark": DARK}
 THEME = "light"
 C = dict(LIGHT)      # текущие цвета; меняются на месте, поэтому все модули видят новые
 
-GRADIENT = f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {BRAND['blue']}, stop:1 {BRAND['cyan']})"
+# Цвета разделов (левое меню, полоса под заголовком страницы)
+NAV_COLORS = {
+    "home": BRAND["green"],
+    "print": BRAND["teal"],
+    "gen": BRAND["blue"],
+    "manual": BRAND["violet"],
+    "table": BRAND["magenta"],
+    "calib": BRAND["orange"],
+    "console": "#6B7280",
+}
 
-# цвета головок (превью, карточки) — одинаковые во всём интерфейсе
-HEAD_COLORS = [BRAND["blue"], "#00A6C4", "#8B5CF6"]
+# Цвета головок 1–6 — по радуге логотипа, одинаковые во всём интерфейсе (карточки, превью)
+HEAD_COLORS = [BRAND["green"], BRAND["teal"], BRAND["blue"], BRAND["violet"], BRAND["magenta"], BRAND["orange"]]
 
-BODY_FONT = "Tahoma"
-HEAD_FONT = "Tahoma"
+BODY_FONT = "Segoe UI"
+HEAD_FONT = "Segoe UI"
+
+
+def head_color(index: int) -> str:
+    """Цвет головки по индексу 0..5."""
+    return HEAD_COLORS[index % len(HEAD_COLORS)]
 
 
 def pick_fonts() -> tuple[str, str]:
@@ -152,6 +182,17 @@ def apply_theme(name: str) -> None:
         w.update()
 
 
+def nav_qss() -> str:
+    """Кнопки разделов: у выбранной — фон цвета раздела, у остальных — цветная метка слева."""
+    out = []
+    for key, col in NAV_COLORS.items():
+        out.append(
+            f'QPushButton#NavButton[nav="{key}"] {{ border-left: 6px solid {col}; }}\n'
+            f'QPushButton#NavButton[nav="{key}"]:checked {{ background: {col}; color: #FFFFFF; '
+            f'border-left: 6px solid {col}; }}')
+    return "\n".join(out)
+
+
 def build_qss() -> str:
     b, h = BODY_FONT, HEAD_FONT
     return f"""
@@ -159,21 +200,23 @@ QWidget {{ background: {C['bg']}; color: {C['text']}; font-family: "{b}"; font-s
 QLabel {{ background: transparent; }}
 
 /* ── навигация ── */
-#Sidebar {{ background: {C['nav']}; }}
+#Sidebar {{ background: {C['nav']}; border-right: 1px solid {C['border']}; }}
 #NavScroll, #NavList, #NavScroll > QWidget > QWidget {{ background: transparent; }}
-#Sidebar QLabel {{ color: #FFFFFF; }}
-#Brand {{ font-family: "{h}"; font-size: 24px; font-weight: 700; color: #FFFFFF; }}
-#BrandSub {{ font-size: 14px; color: {C['nav_text']}; }}
+#Logo {{ background: transparent; }}
+#BrandSub {{ font-size: 14px; color: {C['muted']}; }}
 #BrandBar {{ background: {GRADIENT}; border-radius: 3px; }}
+#Clock {{ font-family: "{h}"; font-size: 26px; font-weight: 700; color: {C['strong']}; }}
 QPushButton#NavButton {{
     background: transparent; color: {C['nav_text']}; border: none; border-radius: 12px;
-    text-align: left; padding: 0 20px; font-size: 20px; min-height: 66px;
+    text-align: left; padding: 0 18px; font-size: 20px; min-height: 64px;
 }}
-QPushButton#NavButton:checked {{ background: {GRADIENT}; color: #FFFFFF; font-weight: 700; }}
-QPushButton#NavButton:pressed {{ background: #16307F; }}
+QPushButton#NavButton:pressed {{ background: {C['nav_hover']}; }}
+QPushButton#NavButton:checked {{ font-weight: 700; }}
+{nav_qss()}
 
 /* ── верхняя панель ── */
-#TopBar {{ background: {C['surface']}; border-bottom: 1px solid {C['border']}; }}
+#TopBar {{ background: {C['surface']}; }}
+#TopBarLine {{ background: {GRADIENT}; }}
 #PageTitle {{ font-family: "{h}"; font-size: 30px; font-weight: 700; color: {C['strong']}; }}
 #ReadoutName {{ font-size: 14px; color: {C['muted']}; }}
 #ReadoutValue {{ font-size: 24px; font-weight: 700; color: {C['strong']}; }}
@@ -200,6 +243,9 @@ QPushButton:disabled {{ color: {C['disabled']}; background: {C['surface2']}; bor
 QPushButton[kind="primary"] {{ background: {C['accent']}; color: #FFFFFF; border: none; }}
 QPushButton[kind="primary"]:pressed {{ background: {C['accent_hover']}; }}
 QPushButton[kind="primary"]:disabled {{ background: {C['disabled']}; color: #FFFFFF; }}
+QPushButton[kind="go"] {{ background: {GRADIENT_COOL}; color: #FFFFFF; border: none; font-size: 21px; }}
+QPushButton[kind="go"]:pressed {{ background: {C['accent_hover']}; }}
+QPushButton[kind="go"]:disabled {{ background: {C['disabled']}; color: #FFFFFF; }}
 QPushButton[kind="danger"] {{ background: {C['danger']}; color: #FFFFFF; border: none; }}
 QPushButton[kind="danger"]:pressed {{ background: {C['danger_hover']}; }}
 QPushButton[kind="danger"]:disabled {{ background: {C['disabled']}; color: #FFFFFF; }}
@@ -214,10 +260,10 @@ QPushButton[kind="stop"] {{
 }}
 QPushButton[kind="stop"]:pressed {{ background: {C['warn']}; color: #FFFFFF; }}
 QPushButton#SideButton {{
-    background: transparent; color: {C['nav_text']}; border: 1px solid #2A3F86; border-radius: 12px;
-    min-height: 60px; padding: 0 4px; font-size: 17px; font-weight: 700;
+    background: {C['surface2']}; color: {C['nav_text']}; border: 1px solid {C['border']}; border-radius: 12px;
+    min-height: 56px; padding: 0 4px; font-size: 17px; font-weight: 700;
 }}
-QPushButton#SideButton:pressed {{ background: #16307F; color: #FFFFFF; }}
+QPushButton#SideButton:pressed {{ background: {C['accent_soft']}; }}
 QLabel#Toast {{ background: {C['warn_soft']}; color: {C['warn']}; border: 2px solid {C['warn']};
     border-radius: 14px; font-size: 20px; font-weight: 700; padding: 8px 24px; }}
 QDialog#PowerDialog {{ background: {C['bg']}; border: 2px solid {C['border']}; border-radius: 18px; }}
@@ -267,7 +313,7 @@ QScrollBar::handle:vertical {{ background: {C['border']}; border-radius: 8px; mi
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
 QTableWidget {{ background: {C['surface']}; border: none; gridline-color: {C['border']}; font-size: 16px; color: {C['strong']}; }}
 QHeaderView::section {{ background: {C['surface2']}; border: none; border-bottom: 1px solid {C['border']}; padding: 8px; font-size: 15px; color: {C['muted']}; }}
-QToolTip {{ background: {C['nav']}; color: #FFFFFF; border: none; padding: 8px; font-size: 16px; }}
+QToolTip {{ background: {C['strong']}; color: {C['surface']}; border: none; padding: 8px; font-size: 16px; }}
 QMessageBox QLabel {{ font-size: 19px; color: {C['strong']}; }}
 QMessageBox QPushButton {{ min-width: 140px; }}
 """

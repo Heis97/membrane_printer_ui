@@ -1,8 +1,8 @@
-﻿# Ярлык «Биопринт» на рабочем столе.
-#   -Mode exe     — на собранный dist\Bioprint\Bioprint.exe (или путь в -Exe)
+﻿# Ярлык «3dbio Print» на рабочем столе.
+#   -Mode exe     — на собранный dist\3dbioPrint\3dbioPrint.exe (или путь в -Exe)
 #   -Mode python  — на start.py через pythonw.exe (без сборки)
 #   -Window       — запускать в окне, а не на весь экран
-#   -Demo         — отдельный ярлык «Биопринт — демо» (симулятор без принтера)
+#   -Demo         — отдельный ярлык «3dbio Print — демо» (симулятор без принтера)
 param(
     [ValidateSet("exe", "python")] [string]$Mode = "exe",
     [string]$Exe = "",
@@ -17,7 +17,7 @@ if ($Window) { $flags += "--window" }
 if ($Demo) { $flags += "--demo" }
 
 if ($Mode -eq "exe") {
-    if (-not $Exe) { $Exe = Join-Path $here "dist\Bioprint\Bioprint.exe" }
+    if (-not $Exe) { $Exe = Join-Path $here "dist\3dbioPrint\3dbioPrint.exe" }
     if (-not (Test-Path $Exe)) { Write-Host "Не найден $Exe — сначала соберите: build_exe.bat"; exit 1 }
     $target = (Resolve-Path $Exe).Path
     $arguments = ($flags -join " ")
@@ -33,7 +33,7 @@ if ($Mode -eq "exe") {
     $workdir = Split-Path -Parent $here
 }
 
-$name = if ($Demo) { "Биопринт — демо" } else { "Биопринт" }
+$name = if ($Demo) { "3dbio Print — демо" } else { "3dbio Print" }
 $desktop = [Environment]::GetFolderPath("Desktop")
 $lnk = Join-Path $desktop "$name.lnk"
 $sh = New-Object -ComObject WScript.Shell
@@ -42,6 +42,6 @@ $s.TargetPath = $target
 $s.Arguments = $arguments
 $s.WorkingDirectory = $workdir
 $s.IconLocation = "$icon,0"
-$s.Description = "Биопринт 1.0 — пульт управления биопринтером"
+$s.Description = "3dbio Print 0.1 — пульт мембранного биопринтера"
 $s.Save()
 Write-Host "Ярлык создан: $lnk"

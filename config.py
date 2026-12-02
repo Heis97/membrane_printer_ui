@@ -1,7 +1,18 @@
-"""Настройки пульта управления биопринтером.
+"""Настройки пульта мембранного биопринтера 3dbio.
 
-Постоянные параметры железа лежат здесь. Пользовательские (адрес, демо-режим,
-шприцы и материалы головок) сохраняются в settings.json рядом с программой.
+Железо (см. README, раздел «Железо»):
+- плата 1 (Octopus, num1): X, Y, Z1–Z3, E1–E3, 3 сервопривода зажима шприцев, лазерная система;
+- плата 2 (Octopus, num2): поворот стола A и B (оси X1, X2 платы), Z4–Z6, E4–E6;
+- обе платы — через W5500 и сетевой коммутатор к ПК Beelink; шлюз tcp_to_udp на ПК.
+Кинематика декартова: все головки висят на одной каретке XY, у каждой своя Z и свой поршень E.
+Во время печати выбранные головки печатают одновременно: шлюз шлёт им одинаковые Z и E,
+каждой — со своей поправкой по Z из калибровки лазером.
+
+Постоянные параметры железа лежат здесь. Пользовательские (адрес, демо, материалы головок,
+выбранные головки, …) сохраняются в settings.json рядом с программой.
+
+⚠ Номера моторов и сервоприводов платы 2 — предположение (зеркально плате 1); сверить
+со схемой подключения и при необходимости поправить HEADS / TABLE_AXES.
 """
 from __future__ import annotations
 
@@ -10,76 +21,60 @@ import os
 import sys
 from dataclasses import dataclass, field, asdict
 
-APP_NAME = "Биопринт"
-APP_VERSION = "1.0"
-APP_TITLE = f"{APP_NAME} {APP_VERSION} — пульт управления биопринтером"
+APP_NAME = "3dbio Print"
+APP_VERSION = "0.1"
+APP_SUBTITLE = "Мембранный биопринтер"
+APP_TITLE = f"{APP_NAME} {APP_VERSION} — пульт мембранного биопринтера"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))          # модули и assets
-# Настройки и снимки камер: рядом с программой. В собранном exe (PyInstaller) папка модулей
-# временная/служебная, поэтому данные хранятся рядом с Bioprint.exe.
 DATA_DIR = os.path.dirname(os.path.abspath(sys.executable)) if getattr(sys, "frozen", False) else APP_DIR
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
-SNAPSHOT_DIR = os.path.join(DATA_DIR, "snapshots")
 ICON_FILE = os.path.join(APP_DIR, "assets", "icon.png")
 
 
 # ── Связь ──────────────────────────────────────────────────────────────
-DEFAULT_HOST = "127.0.0.1"      # шлюз serv/tcp_to_udp.exe
+DEFAULT_HOST = "127.0.0.1"      # шлюз tcp_to_udp.exe на этом же ПК
 DEFAULT_PORT = 62000
 RECONNECT_MS = 1000
 
 # ── Шлюз tcp_to_udp ────────────────────────────────────────────────────
-# Пульт может сам запускать шлюз при старте. Путь по умолчанию — serv\tcp_to_udp.exe в папке
-# oct_ui (рядом с папкой bioprint_ui); для exe-версии путь задаётся на экране «Калибровка».
-# В exe-версии — папка serv рядом с папкой Bioprint.
 _ROOT = os.path.dirname(DATA_DIR) if getattr(sys, "frozen", False) else os.path.dirname(APP_DIR)
 DEFAULT_GATEWAY_PATH = os.path.join(_ROOT, "serv", "tcp_to_udp.exe")
 GATEWAY_WAIT_S = 40             # сколько ждать при запуске, пока шлюз и обе платы выйдут на связь
-
-# ── Камеры (UDP, JPEG-кадры, как CameraThreadUDP в String_line4) ───────
-# ip — от кого принимать кадры (пусто — от любого адреса; можно несколько через запятую),
-# port — UDP-порт приёма на этом ПК. Значения по умолчанию — как в оригинале;
-# пользователь меняет их на экране «Камеры», они сохраняются в settings.json.
-DEFAULT_CAMERA_HOST = "192.168.1.81"
-DEFAULT_CAMERA_BIND = "0.0.0.0"     # сетевой интерфейс приёма: 0.0.0.0 — все
-CAMERAS = [
-    {"ip": DEFAULT_CAMERA_HOST, "port": 5000, "name": "Камера 1"},
-    {"ip": DEFAULT_CAMERA_HOST, "port": 5001, "name": "Камера 2"},
-    {"ip": DEFAULT_CAMERA_HOST, "port": 5002, "name": "Камера 3"},
-]
-
-
-def default_camera_settings() -> list:
-    return [{"ip": c["ip"], "port": c["port"]} for c in CAMERAS]
+BOARDS = (1, 2)                 # платы, без которых «не на связи»
 
 # ── Оценка времени программы ───────────────────────────────────────────
-TOOL_CHANGE_EST_S = 60.0        # смена головки (T): взять/отдать манипулятором (+ калибровка)
-HOME_EST_S = 20.0               # базирование G28
+TOOL_CHANGE_EST_S = 5.0         # T / M650: смена набора головок — подъём и опускание Z
+HOME_EST_S = 30.0               # базирование G28
+CALIB_EST_S = 20.0              # калибровка одной головки лазером
 E_SPIKE_WARN = 0.05             # с какого E в начале участка предупреждать о выбросе, мм
 
-# ── Термостол ──────────────────────────────────────────────────────────
-BED_TEMP_MIN, BED_TEMP_MAX, BED_TEMP_DEFAULT = 20, 50, 36   # ТУ п. 1.1.10: подложка (36 ± 1) °C   # как слайдер в String_line4
-# Из какой строки телеметрии брать температуру стола: 1 = st1, 2 = st2.
-# Нагревом управляет плата 2 (команды num2 M579), её датчик — в st2.
-# Прошивка шлёт температуру ×100 (3712 = 37,12 °C), protocol.py уже делит на 100.
-TEMP_SOURCE_BOARD = 2
-TEMP_SCALE = 1.0                # temp_cur * TEMP_SCALE = °C
+# ── Термостол (только нагрев) ──────────────────────────────────────────
+# Нагревом стола управляет плата BED_BOARD (Marlin: M140 S<°C>, S0 — выключить).
+# Температуру и уставку прошивка шлёт в пакете send 2 (×100): поля 0 и 2.
+BED_BOARD = 1
+BED_TEMP_MIN, BED_TEMP_MAX, BED_TEMP_DEFAULT = 20, 45, 37
 
 # ── Рабочая зона для превью, мм ────────────────────────────────────────
-BED_DIAMETER_MM = 120
+BED_W_MM, BED_H_MM = 200.0, 160.0
+BED_DIAMETER_MM = 120           # для совместимости с превью генератора
 
 # ── Печатающие головки ─────────────────────────────────────────────────
-# Головки 1–3 — сменные инструменты: на сопле стоит одна, остальные держат манипуляторы.
-# Поршень любой головки на сопле двигает одна и та же ось E платы 1 (M587 I7).
-# Где какая головка, шлюз сообщает в телеметрии; выдавливать можно только головкой на сопле.
-# e_axis: (плата, номер оси) для M587; None — кнопки выдавливания неактивны.
+# board — плата; z / e — номер мотора на плате (M587 I<n>); servo — номер сервопривода
+# зажима шприца на этой плате (M577 I<n>); pitch — где сопло относительно головки 1
+# на каретке (X, Y), мм — только для превью копий, точные смещения даёт калибровка.
 HEADS = [
-    {"name": "Головка 1", "e_axis": ("num1", 7)},
-    {"name": "Головка 2", "e_axis": ("num1", 7)},
-    {"name": "Головка 3", "e_axis": ("num1", 7)},
+    {"name": "Головка 1", "board": "num1", "z": 2, "e": 3, "servo": 0, "pitch": (0.0, 0.0)},
+    {"name": "Головка 2", "board": "num1", "z": 4, "e": 5, "servo": 1, "pitch": (30.0, 0.0)},
+    {"name": "Головка 3", "board": "num1", "z": 6, "e": 7, "servo": 2, "pitch": (60.0, 0.0)},
+    {"name": "Головка 4", "board": "num2", "z": 2, "e": 3, "servo": 0, "pitch": (90.0, 0.0)},
+    {"name": "Головка 5", "board": "num2", "z": 4, "e": 5, "servo": 1, "pitch": (120.0, 0.0)},
+    {"name": "Головка 6", "board": "num2", "z": 6, "e": 7, "servo": 2, "pitch": (150.0, 0.0)},
 ]
-SYRINGE_VOLUMES = [3, 5, 10]
-# Типовые внутренние диаметры шприцев (BD Luer-Lok), мм — для быстрого выбора в генераторе
-SYRINGE_DIAMETERS = {3: 8.66, 5: 12.06, 10: 14.50}
+N_HEADS = len(HEADS)
+SERVO_OPEN, SERVO_CLOSED = 20, 110          # углы сервопривода зажима, °
+
+SYRINGE_VOLUMES = [1, 3, 5, 10]
+SYRINGE_DIAMETERS = {1: 4.78, 3: 8.66, 5: 12.06, 10: 14.50}   # внутренний диаметр (BD Luer-Lok), мм
 
 MATERIALS = [
     "—",
@@ -90,29 +85,63 @@ MATERIALS = [
     "Pluronic F-127",
 ]
 
-JOG_SPEED = 100000              # S-параметр M587 для периферии (как в оригинале)
+# ── Поворотный стол (плата 2, оси X1 и X2 платы) ──────────────────────
+# В G-коде — слова A и B (G1 A30 B-10); вручную — M587 платы 2. Углы — в градусах.
+TABLE_AXES = [
+    {"key": "A", "name": "Поворот A", "board": "num2", "motor": 0, "min": -180.0, "max": 180.0},
+    {"key": "B", "name": "Наклон B", "board": "num2", "motor": 1, "min": -90.0, "max": 90.0},
+]
+TABLE_SPEED_MIN, TABLE_SPEED_MAX, TABLE_SPEED_DEFAULT = 1.0, 90.0, 20.0   # °/с
+TABLE_STEPS = [0.5, 1.0, 5.0, 15.0, 45.0, 90.0]                           # шаг поворота, °
+
+# ── Гидравлика: реле клапанов и насосов ───────────────────────────────
+# Каналы — выходы плат (M581 A<0|255> I<выход>). Состав уточнится; меняется здесь.
+HYDRAULICS = [
+    {"name": "Насос 1", "board": 1, "pin": 1, "kind": "pump"},
+    {"name": "Насос 2", "board": 2, "pin": 1, "kind": "pump"},
+    {"name": "Клапан 1", "board": 2, "pin": 2, "kind": "valve"},
+    {"name": "Клапан 2", "board": 2, "pin": 3, "kind": "valve"},
+]
 
 # ── Ручное перемещение сопла ───────────────────────────────────────────
-JOG_SPEED_MIN, JOG_SPEED_MAX, JOG_SPEED_DEFAULT = 0.1, 15.0, 10.0   # мм/с (M610), как ползунок jog_vel
-JOG_STEPS = [0.1, 0.5, 1.0, 5.0, 10.0, 20.0]                        # шаги, мм; 20 — методика ТУ (скорость)
+JOG_SPEED_MIN, JOG_SPEED_MAX, JOG_SPEED_DEFAULT = 0.1, 20.0, 10.0   # мм/с (M610)
+JOG_STEPS = [0.01, 0.1, 0.5, 1.0, 5.0, 10.0, 20.0]
+Z_TRAVEL_HOLD = 100.0           # «пока держишь» для одной Z: ход заведомо больше, стоп — S0
+Z_SPEED_DEFAULT = 5.0           # мм/с, Z одной головки
 
-# ── Ручная экструзия (вкладка «Ручное») ─────────────────────────────
-# ТУ п. 1.1.6: скорость экструзии от 0,1 до 10 мл/мин
+# ── Ручная экструзия ───────────────────────────────────────────────────
 EXTRUDE_RATE_MIN, EXTRUDE_RATE_MAX, EXTRUDE_RATE_DEFAULT = 0.001, 10.0, 0.1   # мл/мин
 EXTRUDE_RATE_STEP = 0.01
-EXTRUDE_RATE_PRESETS = [0.1, 0.5, 1.0, 2.0, 5.0, 10.0]                        # мл/мин, быстрый выбор
-EXTRUDE_VOLUMES_UL = [1, 5, 10, 50, 100, 500, 1000, 5000]                    # мкл, «На объём»
+EXTRUDE_RATE_PRESETS = [0.05, 0.1, 0.5, 1.0, 2.0, 5.0]
+EXTRUDE_VOLUMES_UL = [1, 5, 10, 50, 100, 500, 1000]
 
-# ── Коэффициенты печати (M618 скорость, M617 подача), % — как ползунки vel_koef / e_koef ──
+# ── Коэффициенты печати (M618 скорость, M617 подача), % ───────────────
 FACTOR_MIN, FACTOR_MAX, FACTOR_STEP = 10, 340, 5
 
 # ── Подложки и G54 ─────────────────────────────────────────────────────
-# G54 X<i> выбирает подложку i: шлюз берёт её сдвиг из offset_plate_x/y/z[i] в
-# settings_printer.json. Центр подложки — ноль X/Y программы, у разных подложек меняется Z.
 G54_INDEX = {
     "petri35": 0, "petri60": 1, "petri90": 2,
     "plate6": 3, "plate12": 4, "plate24": 5, "plate48": 6, "plate96": 7,
 }
+
+
+def mask_of(heads) -> int:
+    """Головки (номера 1..6) → маска: бит 0 — головка 1."""
+    m = 0
+    for h in heads:
+        if 1 <= int(h) <= N_HEADS:
+            m |= 1 << (int(h) - 1)
+    return m
+
+
+def heads_of(mask: int) -> list[int]:
+    """Маска → номера головок 1..6."""
+    return [i + 1 for i in range(N_HEADS) if mask >> i & 1]
+
+
+def mask_text(mask: int) -> str:
+    h = heads_of(mask)
+    return ", ".join(str(x) for x in h) if h else "нет"
 
 
 @dataclass
@@ -126,34 +155,31 @@ class UserSettings:
     host: str = DEFAULT_HOST
     port: int = DEFAULT_PORT
     demo: bool = False
-    cameras_enabled: bool = False
-    cameras: list = field(default_factory=default_camera_settings)   # [{"ip", "port"}] на каждую камеру
-    camera_bind: str = DEFAULT_CAMERA_BIND
     bed_setpoint: int = BED_TEMP_DEFAULT
     heads: list = field(default_factory=lambda: [HeadSettings() for _ in HEADS])
+    print_mask: int = 0b000111      # какие головки печатают (M650)
     last_dir: str = ""
-    ui_mode: str = "extended"   # интерфейс: "simple" (Простой) / "extended" (Расширенный)
-    theme: str = "light"        # оформление: "light" (Светлая) / "dark" (Тёмная)
+    theme: str = "light"
     # печать
-    autocalibration: bool = False   # M641: печать в системе AUTO (калибровка сопла после смены головки)
-    cover_lift: bool = False        # M643: снимать крышку при выдвижении/заборе стола
+    autocalibration: bool = True    # M641: печатать в AUTO (смещения из калибровки лазером)
     speed_pct: int = 100            # M618
     flow_pct: int = 100             # M617
     # ручное
     jog_speed: float = JOG_SPEED_DEFAULT
     jog_step: float = 1.0
     jog_mode: str = "hold"          # "hold" — пока держишь, "step" — на шаг
-    extrude_rate: float = EXTRUDE_RATE_DEFAULT   # мл/мин
-    extrude_mode: str = "hold"      # "hold" — пока держишь, "volume" — на объём
+    z_mode: str = "all"             # Z на «Ручном»: "all" — выбранные головки вместе, "one" — одна
+    extrude_rate: float = EXTRUDE_RATE_DEFAULT
+    extrude_mode: str = "hold"      # "hold" / "volume"
     extrude_volume: float = 10.0    # мкл
-    # периферия
-    light: int = 0                  # освещение 0..255
+    # стол
+    table_speed: float = TABLE_SPEED_DEFAULT
+    table_step: float = 5.0
     # шлюз
-    gateway_path: str = ""          # пусто — DEFAULT_GATEWAY_PATH
-    printer_settings_path: str = ""  # settings_printer.json шлюза; пусто — рядом с tcp_to_udp.exe
+    gateway_path: str = ""
+    printer_settings_path: str = ""
     gateway_autostart: bool = True
     gateway_stop_on_exit: bool = True
-    # пароль входа: {"salt": hex, "hash": hex, "iter": n} — PBKDF2-SHA256 (см. auth.py)
     password: dict = field(default_factory=dict)
 
     @classmethod
@@ -166,18 +192,19 @@ class UserSettings:
             return s
         for k, v in raw.items():
             if k == "heads":
-                heads = [HeadSettings(**h) for h in v][: len(HEADS)]
-                while len(heads) < len(HEADS):
+                heads = []
+                for h in v if isinstance(v, list) else []:
+                    try:
+                        heads.append(HeadSettings(**h))
+                    except TypeError:
+                        heads.append(HeadSettings())
+                heads = heads[:N_HEADS]
+                while len(heads) < N_HEADS:
                     heads.append(HeadSettings())
                 s.heads = heads
-            elif k == "cameras":
-                s.cameras = _cameras_from(v)
-            elif k == "camera_host":          # старый формат: один адрес на все камеры
-                if "cameras" not in raw:
-                    for c in s.cameras:
-                        c["ip"] = str(v)
             elif hasattr(s, k):
                 setattr(s, k, v)
+        s.print_mask = int(s.print_mask) & ((1 << N_HEADS) - 1)
         return s
 
     def save(self) -> None:
@@ -187,17 +214,3 @@ class UserSettings:
                 json.dump(data, f, ensure_ascii=False, indent=2)
         except OSError:
             pass
-
-
-def _cameras_from(v) -> list:
-    out = default_camera_settings()
-    if isinstance(v, list):
-        for i, c in enumerate(v[: len(out)]):
-            if not isinstance(c, dict):
-                continue
-            out[i]["ip"] = str(c.get("ip", out[i]["ip"]))
-            try:
-                out[i]["port"] = int(c.get("port", out[i]["port"]))
-            except (TypeError, ValueError):
-                pass
-    return out

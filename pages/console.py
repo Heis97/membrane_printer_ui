@@ -1,4 +1,4 @@
-"""Консоль инженера: журнал команд, ручная команда, телеметрия плат."""
+"""Консоль: журнал обмена, ручная команда, расшифровка телеметрии st1 / st2, оформление."""
 from __future__ import annotations
 
 import time
@@ -9,36 +9,37 @@ from .. import auth, config, printer_settings
 from ..context import Ctx
 from ..protocol import AXIS_NAMES, BoardState
 
-# Расшифровка телеметрии (формат — protocol.py): подпись строки таблицы → значение
-_YN = lambda v: "да" if v else "—"
-_TOOL = lambda v: str(v) if v else "—"
+_FLAGS = ["Моторы платы движутся", "Кольцевой буфер движется", "Идёт программа", "Пауза G4", "Ждём температуру"]
+
+
+def _flag(i):
+    return lambda s: "да" if (s.moving, s.moving_kinem, s.ring_buf_en, s.waiting_time, s.waiting_temp)[i] else "—"
+
+
+def _opt(v, fmt="{:.2f}"):
+    return "—" if v is None else fmt.format(v)
+
+
 TELEMETRY_ROWS = [
-    ("Принята команда N", lambda s: s.line_num),
-    ("Кадров записано в буфер", lambda s: s.ring_counter),
-    ("Моторы движутся", lambda s: _YN(s.moving)),
-    ("Кинематика движется", lambda s: _YN(s.moving_kinem)),
-    ("Идёт программа", lambda s: _YN(s.ring_buf_en)),
-    ("Пауза G4", lambda s: _YN(s.waiting_time)),
-    ("Ожидание нагрева", lambda s: _YN(s.waiting_temp)),
-    ("Калибровка дельты", lambda s: _YN(s.delta_calib)),
-    ("Температура, °C", lambda s: f"{s.temp_cur:.2f}"),
-    ("Лазерные датчики", lambda s: s.lasers or "—"),
-    ("Поиск сопла X Y Z", lambda s: s.nozzle_search or "—"),
-    ("Датчики головок", lambda s: s.tool_sensors or "—"),
-    ("Счётчик цикла", lambda s: s.control_counter),
-    ("X от нуля, мм", lambda s: f"{s.x:.3f}" if s.has_xyz else "—"),
-    ("Y от нуля, мм", lambda s: f"{s.y:.3f}" if s.has_xyz else "—"),
-    ("Z от нуля, мм", lambda s: f"{s.z:.3f}" if s.has_xyz else "—"),
-    ("Головка на сопле", lambda s: _TOOL(s.tool_active) if s.tools_known else "—"),
-    ("Манипулятор левый", lambda s: _TOOL(s.tool_manip_left) if s.tools_known else "—"),
-    ("Манипулятор правый", lambda s: _TOOL(s.tool_manip_right) if s.tools_known else "—"),
-    ("Гомогенизаторы 1 / 2", lambda s: " / ".join(_TOOL(t) for t in s.tool_homog) if s.tools_known else "—"),
+    ("Принято команд (N)", lambda s: s.line_num),
+    ("Кадров в буфере", lambda s: s.ring_counter),
 ]
-TELEMETRY_ROWS += [(f"Положение {a}, шаги", lambda s, i=i: s.cur_pos[i]) for i, a in enumerate(AXIS_NAMES)]
-TELEMETRY_ROWS += [(f"Концевик {a}", lambda s, i=i: s.cur_end[i]) for i, a in enumerate(AXIS_NAMES)]
-_RING = ["записано", "выполнено", "конец", "строка", "время кадра", "№ программы кадра",
-         "№ текущей программы", "X кадра, шаги"]
-TELEMETRY_ROWS += [(f"Буфер: {n}", lambda s, i=i: s.ring[i]) for i, n in enumerate(_RING)]
+TELEMETRY_ROWS += [(n, _flag(i)) for i, n in enumerate(_FLAGS)]
+TELEMETRY_ROWS += [
+    ("Лазеры", lambda s: s.lasers or "—"),
+    ("Концевики", lambda s: "".join(map(str, s.endstops))),
+    ("Стадия базирования", lambda s: s.home_stage),
+    ("Стол, °C", lambda s: f"{s.bed_temp:.2f}"),
+    ("Уставка стола, °C", lambda s: f"{s.bed_setpoint:.0f}"),
+    ("Система координат", lambda s: s.coord_sys or "—"),
+    ("Текущая СК X Y Z", lambda s: f"{s.x:.2f} {s.y:.2f} {s.z:.2f}" if s.has_xyz else "—"),
+    ("Машина X Y Z", lambda s: f"{s.mx:.2f} {s.my:.2f} {s.mz:.2f}" if s.has_xyz else "—"),
+    ("Головки печатают", lambda s: config.mask_text(s.mask) if s.mask >= 0 else "—"),
+    ("Z головок, мм", lambda s: " ".join(_opt(v) for v in s.heads_z)),
+    ("E головок, мм", lambda s: " ".join(_opt(v) for v in s.heads_e)),
+    ("Стол A B, °", lambda s: " ".join(_opt(v, "{:.1f}") for v in s.table)),
+]
+TELEMETRY_ROWS += [(f"Мотор {i}: шаги", lambda s, i=i: s.pos_steps[i]) for i in range(8)]
 from ..widgets import Card, Segmented, ToggleButton, button, label
 
 
@@ -52,22 +53,17 @@ class ConsolePage(QtWidgets.QWidget):
         outer.setContentsMargins(28, 24, 28, 28)
         outer.setSpacing(20)
 
-        mode = Card("Интерфейс", "Простой — для оператора: основные шаги печати. "
-                                 "Расширенный — все экраны и инженерные настройки.")
-        self.mode_seg = Segmented([("Простой", "simple"), ("Расширенный", "extended")], ctx.settings.ui_mode)
-        self.mode_seg.changed.connect(lambda m: ctx.set_ui_mode(m))
+        mode = Card("Интерфейс")
         self.theme_seg = Segmented([("☀  Светлая", "light"), ("☾  Тёмная", "dark")], ctx.settings.theme)
         self.theme_seg.changed.connect(lambda t: ctx.set_theme(t))
         row = QtWidgets.QHBoxLayout()
         row.setSpacing(16)
-        row.addWidget(label("Режим", "Muted"))
-        row.addWidget(self.mode_seg, 3)
-        row.addSpacing(24)
         row.addWidget(label("Тема", "Muted"))
         row.addWidget(self.theme_seg, 2)
         row.addSpacing(24)
         row.addWidget(button("⚙  Настройки принтера", None, self._printer_settings,
-                             "Параметры моторов, смены головок, подложек и стола (settings_printer.json)"))
+                             "Параметры моторов, калибровки сопел, подложек (settings_printer.json шлюза)"))
+        row.addStretch(1)
         row.addWidget(button("🔒  Сменить пароль", None, self._change_password,
                              "Пароль входа хранится в settings.json в виде хэша"))
         mode.add(row)
@@ -107,6 +103,9 @@ class ConsolePage(QtWidgets.QWidget):
         self.table.setColumnCount(2)
         self.table.setHorizontalHeaderLabels(["st1", "st2"])
         self.table.setVerticalHeaderLabels(self.rows)
+        self.axes_lbl = label("Моторы платы 1: " + " ".join(AXIS_NAMES[1]) + " · платы 2: " + " ".join(AXIS_NAMES[2]),
+                              "Muted", wrap=True)
+        tc.add(self.axes_lbl)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.horizontalHeader().setSectionResizeMode(QtWidgets.QHeaderView.Stretch)
         self.table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
@@ -160,12 +159,3 @@ class ConsolePage(QtWidgets.QWidget):
                 self.table.setItem(i, col, QtWidgets.QTableWidgetItem(txt))
             elif it.text() != txt:
                 it.setText(txt)
-
-    def set_simple(self, on: bool):
-        """В простом режиме — только журнал; ручные команды и телеметрия скрыты."""
-        self.mode_seg.set_value("simple" if on else "extended")
-        self.tel_card.setVisible(not on)
-        for i in range(self.cmd_row.count()):
-            w = self.cmd_row.itemAt(i).widget()
-            if w:
-                w.setVisible(not on)

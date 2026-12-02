@@ -182,7 +182,7 @@ class GeneratorPage(QtWidgets.QWidget):
         tr = QtWidgets.QHBoxLayout()
         self.tool_lbl = label("Головка", "Muted")
         tr.addWidget(self.tool_lbl)
-        self.tool_seg = Segmented([(f"Головка {i + 1}", i + 1) for i in range(len(config.HEADS))], self.p.tool)
+        self.tool_seg = Segmented([(f"{i + 1}", i + 1) for i in range(len(config.HEADS))], self.p.tool)
         self.tool_seg.changed.connect(self._set_tool)
         tr.addWidget(self.tool_seg, 1)
         tc.add(tr)

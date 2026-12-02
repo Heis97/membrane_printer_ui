@@ -1,14 +1,14 @@
-"""Карточки, которые повторяются на нескольких экранах."""
+"""Карточки и элементы, которые повторяются на нескольких экранах."""
 from __future__ import annotations
 
 from PyQt5 import QtWidgets
 from PyQt5.QtCore import Qt
 
-from .. import config
+from .. import config, extrusion
 from ..context import Ctx
 from ..protocol import Cmd
-from ..theme import C, HEAD_COLORS, styled
-from ..widgets import Card, ElidedLabel, HoldButton, Segmented, Stepper, ToggleButton, Tile, button, label
+from ..theme import C, head_color, styled
+from ..widgets import Card, ElidedLabel, HoldButton, Segmented, Stepper, Tile, ToggleButton, button, label
 
 
 def page_scroll(inner: QtWidgets.QWidget) -> QtWidgets.QScrollArea:
@@ -30,32 +30,95 @@ def page_layout(page: QtWidgets.QWidget) -> tuple[QtWidgets.QWidget, QtWidgets.Q
     return inner, lay
 
 
-class HeadCard(Card):
-    """Печатающая головка: материал, шприц, выдавливание, «задать текущей» / «снять с сопла».
+def _chip_css(n: int, on: bool, size: int) -> str:
+    """Размер — в самом стиле: min-height из общей темы иначе перебивает setFixedSize."""
+    col = head_color(n - 1)
+    inner = size - 4                                   # минус рамка 2 px
+    fit = (f"min-width:{inner}px; max-width:{inner}px; min-height:{inner}px; max-height:{inner}px;"
+           f" padding:0; border-radius:14px; font-size:22px; font-weight:800;")
+    if on:
+        return f"QPushButton {{ background:{col}; color:#FFFFFF; border:2px solid {col}; {fit} }}"
+    return f"QPushButton {{ background:{C['surface']}; color:{col}; border:2px solid {col}; {fit} }}"
 
-    extrude=False — без кнопок выдавливания (на «Ручном» для этого отдельный блок «Экструзия»).
+
+class HeadChips(QtWidgets.QWidget):
+    """Шесть цветных кнопок «какие головки печатают» (маска M650). Состояние общее для всех экранов."""
+
+    def __init__(self, ctx: Ctx, size: int = 72, caption: bool = True):
+        super().__init__()
+        self.ctx, self._chip_size = ctx, size
+        lay = QtWidgets.QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
+        self.btns = []
+        for n in range(1, config.N_HEADS + 1):
+            b = QtWidgets.QPushButton(str(n))
+            b.setCheckable(True)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setFixedSize(size, size)
+            b.setToolTip(f"Головка {n}: печатает / не печатает")
+            b.toggled.connect(lambda on, k=n: self._toggled(k, on))
+            self.btns.append(b)
+            lay.addWidget(b)
+        if caption:
+            self.cap = label("", "Muted")
+            lay.addSpacing(8)
+            lay.addWidget(self.cap)
+        else:
+            self.cap = None
+        lay.addStretch(1)
+        ctx.heads.mask_changed.connect(self._sync)
+        self._sync()
+
+    def _toggled(self, n: int, on: bool):
+        if not self.ctx.heads.toggle(n, on):
+            self._sync()                                 # отказ (идёт печать) — вернуть как было
+
+    def _sync(self, *_):
+        m = self.ctx.heads.mask
+        for i, b in enumerate(self.btns):
+            on = bool(m >> i & 1)
+            b.blockSignals(True)
+            b.setChecked(on)
+            b.blockSignals(False)
+            b.setStyleSheet(_chip_css(i + 1, on, self._chip_size))
+        if self.cap is not None:
+            k = len(config.heads_of(m))
+            self.cap.setText("не выбрано ни одной" if not k else
+                             f"печатают одновременно: {config.mask_text(m)}")
+
+    def theme_changed(self):
+        self._sync()
+
+
+class HeadCard(Card):
+    """Печатающая головка: выбор для печати, зажим шприца, Z / E, поправка калибровки.
+
+    compact — без выбора материала и шприца; extrude / z_jog — кнопки поршня и Z этой головки.
     """
 
-    def __init__(self, ctx: Ctx, index: int, compact: bool = False, set_current: bool = False,
-                 extrude: bool = True):
-        head = config.HEADS[index]
-        super().__init__(head["name"])
-        self.ctx, self.index = ctx, index
-        hs = ctx.settings.heads[index]
-        color = HEAD_COLORS[index % len(HEAD_COLORS)]
-        self.setStyleSheet(f"QFrame#Card {{ border-top: 6px solid {color}; }}")
+    def __init__(self, ctx: Ctx, n: int, compact: bool = False, extrude: bool = False, z_jog: bool = False):
+        super().__init__(config.HEADS[n - 1]["name"])
+        self.ctx, self.n = ctx, n
+        col = head_color(n - 1)
+        self.setStyleSheet(f"QFrame#Card {{ border-top: 6px solid {col}; }}")
+        hs = ctx.settings.heads[n - 1]
 
-        axis = head["e_axis"]
-        # Где головка — по телеметрии шлюза (5 цифр в конце st1); пока данных нет —
-        # как раньше: головка 1 готова, остальные ждут.
-        self._level = "ok" if axis and index == 0 else "warn"
-        self.state_lbl = label("готова" if self._level == "ok" else "нет данных", None)
-        self.state_lbl.setAlignment(Qt.AlignCenter)
-        styled(self.state_lbl, self._pill_css)
-        self.state_lbl.ensurePolished()
-        fm = self.state_lbl.fontMetrics()
-        self.state_lbl.setMinimumWidth(max(fm.horizontalAdvance(t) for t in self.PLACES.values()) + 40)
-        self.add_to_header(self.state_lbl)
+        self.sel = QtWidgets.QPushButton()
+        self.sel.setCheckable(True)
+        self.sel.setFocusPolicy(Qt.NoFocus)
+        self.sel.setFixedHeight(46)
+        self.sel.toggled.connect(lambda on: ctx.heads.toggle(n, on) or self._sync_sel())
+        self.add_to_header(self.sel)
+
+        tiles = QtWidgets.QHBoxLayout()
+        tiles.setSpacing(14)
+        self.t_z = Tile("Z, мм", "—", reserve="-000.00")
+        self.t_e = Tile("E, мм", "—", reserve="-000.00")
+        self.t_off = Tile("Поправка Z", "—", reserve="-0.000")
+        for t in (self.t_z, self.t_e, self.t_off):
+            tiles.addWidget(t)
+        self.add(tiles)
 
         self.summary = None
         if not compact:
@@ -69,7 +132,6 @@ class HeadCard(Card):
             cb.setCurrentText(hs.material)
             cb.currentTextChanged.connect(self._set_material)
             form.addWidget(cb, 0, 1)
-            # шприц головки — для расчёта ручной экструзии (мл/мин, мкл); генератор — отдельно
             form.addWidget(label("Шприц", "Muted"), 1, 0)
             syr = Segmented([(f"{v} мл", v) for v in config.SYRINGE_VOLUMES], hs.syringe_ml)
             syr.changed.connect(self._set_syringe)
@@ -81,139 +143,109 @@ class HeadCard(Card):
             self.add(self.summary)
             self._summary()
 
-        self.b_out = self.b_in = None
-        if extrude:
-            row = QtWidgets.QHBoxLayout()
-            row.setSpacing(10)
-            self.b_out = HoldButton("▼  Выдавить", lambda s: self._extrude(s, 1))
-            self.b_in = HoldButton("▲  Втянуть", lambda s: self._extrude(s, -1))
-            for b in (self.b_out, self.b_in):
-                b.setEnabled(axis is not None and index == 0)
-                if axis is None:
-                    b.setToolTip("Ось выдавливания для этой головки не задана в config.HEADS")
+        row = QtWidgets.QHBoxLayout()
+        row.setSpacing(10)
+        self.clamp = ToggleButton("Зажим шприца", lambda on: ctx.heads.set_clamp(n, on))
+        self.clamp.setToolTip("Сервопривод зажима: нажата — шприц зажат")
+        row.addWidget(self.clamp, 1)
+        if z_jog:
+            self.z_up = HoldButton("▲ Z", lambda s: self._z(s, 1))
+            self.z_dn = HoldButton("▼ Z", lambda s: self._z(s, -1))
+            for b in (self.z_up, self.z_dn):
+                b.setToolTip("Z только этой головки")
                 row.addWidget(b)
-            self.add(row)
-        # «Задать как текущий» — как «Задать текущий инстр. как N» в String_line4 (main M639 N):
-        # сообщить шлюзу, что на сопле стоит эта головка. «Снять с сопла» — «как 0» (main M639 0):
-        # головку сняли вручную, на сопле ничего нет.
-        # В компактной карточке с двумя кнопками — одна под другой: в ряд «✓ Текущий инструмент»
-        # и «Снять с сопла» делали три карточки на «Ручном» шире экрана 1920 (страница уезжала вправо).
-        stack = compact and set_current
-        brow = QtWidgets.QVBoxLayout() if stack else QtWidgets.QHBoxLayout()
-        brow.setSpacing(10)
-        self.b_current = None
-        if set_current:
-            self.b_current = button(self.CURRENT_TEXT, None,
-                                    lambda: ctx.link.send(Cmd.set_active_tool(index + 1)),
-                                    "Эта головка сейчас на сопле",
-                                    reserve=(self.CURRENT_TEXT, self.CURRENT_DONE))
-            brow.addWidget(self.b_current, 0 if stack else 1)
-        self.b_remove = button(self.REMOVE_TEXT, None, lambda: ctx.link.send(Cmd.set_active_tool(0)),
-                               "Головку сняли с сопла вручную — сообщить шлюзу, что на сопле ничего нет")
-        brow.addWidget(self.b_remove, 0 if stack else 1)
-        self.add(brow)
-        self._place = None
+        self.add(row)
+        if extrude:
+            er = QtWidgets.QHBoxLayout()
+            er.setSpacing(10)
+            er.addWidget(HoldButton("▼  Выдавить", lambda s: self._extrude(s, 1)))
+            er.addWidget(HoldButton("▲  Втянуть", lambda s: self._extrude(s, -1)))
+            self.add(er)
+
+        ctx.heads.mask_changed.connect(self._sync_sel)
+        ctx.heads.clamp_changed.connect(lambda k, on: k == n and self.clamp.set_silent(on))
         ctx.link.state_changed.connect(self._on_state)
+        ctx.link.offsets_changed.connect(self._on_offsets)
+        self._sync_sel()
+        self._on_offsets(ctx.link.offsets, ctx.link.calibrated)
 
-    def _pill_css(self) -> str:
-        return (f"font-size:15px; font-weight:600; padding:4px 12px; border-radius:12px;"
-                f"background:{C[self._level + '_soft']}; color:{C[self._level]};")
+    def _sel_css(self) -> str:
+        col = head_color(self.n - 1)
+        if self.sel.isChecked():
+            return (f"QPushButton {{ background:{col}; color:#FFFFFF; border:none; border-radius:12px;"
+                    f" min-height:46px; font-size:16px; padding:0 14px; }}")
+        return (f"QPushButton {{ background:{C['surface2']}; color:{C['muted']}; border:1px solid {C['border']};"
+                f" border-radius:12px; min-height:46px; font-size:16px; padding:0 14px; }}")
 
-    CURRENT_TEXT = "◎  Задать как текущий"
-    CURRENT_DONE = "✓  Текущий инструмент"
-    REMOVE_TEXT = "⊘  Снять с сопла"
+    def _sync_sel(self, *_):
+        on = self.ctx.heads.selected(self.n)
+        self.sel.blockSignals(True)
+        self.sel.setChecked(on)
+        self.sel.blockSignals(False)
+        self.sel.setText("✓ печатает" if on else "не печатает")
+        self.sel.setStyleSheet(self._sel_css())
 
-    # где головка → надпись
-    PLACES = {
-        "nozzle": "на сопле",
-        "left": "в манипуляторе Л",
-        "right": "в манипуляторе П",
-        "homog": "в гомогенизаторе",
-        "": "не установлена",
-    }
+    def theme_changed(self):
+        self._sync_sel()
 
     def _on_state(self, board, st):
-        if board != 1 or not st.tools_known:
+        if board != (1 if self.n <= 3 else 2):
             return
-        place = st.tool_place(self.index + 1)
-        if place == self._place:
-            return
-        self._place = place
-        self._level = {"nozzle": "ok", "": "warn"}.get(place, "accent")
-        self.state_lbl.setText(self.PLACES[place])
-        self.state_lbl.setStyleSheet(self._pill_css())
-        on_nozzle = place == "nozzle" and config.HEADS[self.index]["e_axis"] is not None
-        for b in (self.b_out, self.b_in):
-            if b is None:
-                continue
-            b.setEnabled(on_nozzle)
-            b.setToolTip("" if on_nozzle else "Выдавливать можно только головкой, установленной на сопло")
-        self.b_remove.setEnabled(place == "nozzle")
-        if self.b_current is not None:
-            self.b_current.setText(self.CURRENT_DONE if place == "nozzle" else self.CURRENT_TEXT)
-            self.b_current.setEnabled(place != "nozzle")
+        z, e = self.ctx.link.head_z(self.n), self.ctx.link.head_e(self.n)
+        self.t_z.set("—" if z is None else f"{z:.2f}")
+        self.t_e.set("—" if e is None else f"{e:.2f}")
+
+    def _on_offsets(self, offs, calibrated):
+        v = offs[self.n - 1] if offs and len(offs) >= self.n else None
+        if v is None:
+            self.t_off.set("—")
+        else:
+            mark = "" if calibrated >> (self.n - 1) & 1 else " *"
+            self.t_off.set(f"{v:+.3f}{mark}")
+        self.t_off.setToolTip("* — задана вручную или не калибровалась в этом сеансе шлюза")
 
     def _summary(self):
-        hs = self.ctx.settings.heads[self.index]
-        self.summary.set_text(f"Материал: {hs.material} · шприц {hs.syringe_ml} мл")
+        hs = self.ctx.settings.heads[self.n - 1]
+        self.summary.set_text(f"{hs.material} · шприц {hs.syringe_ml} мл")
 
     def showEvent(self, e):
         if self.summary is not None:
             self._summary()
         super().showEvent(e)
 
+    def _z(self, pressed: bool, direction: int):
+        if pressed:
+            self.ctx.link.send_many(Cmd.head_z(self.n, direction * config.Z_TRAVEL_HOLD, config.Z_SPEED_DEFAULT))
+        else:
+            self.ctx.link.send(Cmd.head_z_stop(self.n))
+
     def _extrude(self, pressed: bool, direction: int):
-        axis = config.HEADS[self.index]["e_axis"]
-        if not axis:
-            return
-        board, ax = axis
-        self.ctx.link.send(Cmd.periph_move(board, ax, direction) if pressed else Cmd.periph_stop(board, ax))
+        s = self.ctx.settings
+        ml = s.heads[self.n - 1].syringe_ml
+        if pressed:
+            v = extrusion.speed_mm_s(s.extrude_rate, ml)
+            self.ctx.link.send_many(Cmd.head_e(self.n, direction * 100000.0, v))
+        else:
+            self.ctx.link.send(Cmd.head_e_stop(self.n))
 
     def _set_syringe(self, v):
-        self.ctx.settings.heads[self.index].syringe_ml = int(v)
+        self.ctx.settings.heads[self.n - 1].syringe_ml = int(v)
         self.ctx.settings.save()
 
     def _set_material(self, t: str):
-        self.ctx.settings.heads[self.index].material = t
+        self.ctx.settings.heads[self.n - 1].material = t
         self.ctx.settings.save()
-
-
-class CoverLiftCheck(QtWidgets.QCheckBox):
-    """«Подъём крышки» (M643). Одна настройка на «Главной» и «Периферии»:
-    при показе экрана галочка берётся из настроек — изменение на другом экране видно сразу."""
-
-    def __init__(self, ctx: Ctx):
-        super().__init__("Подъём крышки")
-        self.ctx = ctx
-        self.setToolTip("Снимать крышку чашки/планшета захватом при заборе стола и "
-                        "возвращать при выдвижении")
-        self.setChecked(ctx.settings.cover_lift)
-        self.toggled.connect(self._toggled)
-
-    def _toggled(self, on: bool):
-        if on == self.ctx.settings.cover_lift:
-            return
-        self.ctx.settings.cover_lift = on
-        self.ctx.settings.save()
-        self.ctx.link.send(Cmd.cover_lift(on))
-
-    def showEvent(self, e):
-        if self.isChecked() != self.ctx.settings.cover_lift:
-            self.blockSignals(True)
-            self.setChecked(self.ctx.settings.cover_lift)
-            self.blockSignals(False)
-        super().showEvent(e)
 
 
 class BedCard(Card):
-    """Термостол: текущая и установленная температура, нагрев."""
+    """Термостол (только нагрев): текущая и установленная температура."""
 
     def __init__(self, ctx: Ctx, title: str = "Термостол"):
         super().__init__(title)
         self.ctx = ctx
         top = QtWidgets.QHBoxLayout()
         top.setSpacing(20)
-        self.cur = Tile("Сейчас", "— °C", "BigValue", reserve="00 °C")
+        self.cur = Tile("Сейчас", "— °C", "BigValue", reserve="00.0 °C")
         top.addWidget(self.cur)
         col = QtWidgets.QVBoxLayout()
         col.setSpacing(4)
@@ -236,8 +268,8 @@ class BedCard(Card):
         self.toggle.set_silent(self.ctx.bed.on)
 
     def _on_state(self, board, st):
-        if board == config.TEMP_SOURCE_BOARD:
-            self.cur.set(f"{self.ctx.link.bed_temp():.0f} °C")
+        if board == config.BED_BOARD:
+            self.cur.set(f"{self.ctx.link.bed_temp():.1f} °C")
 
 
 def _ask(parent, title: str, text: str, ok_text: str | None, icon=None) -> bool:
@@ -252,37 +284,31 @@ def _ask(parent, title: str, text: str, ok_text: str | None, icon=None) -> bool:
 
 
 def start_with_checks(parent: QtWidgets.QWidget, ctx: Ctx) -> None:
-    """Старт печати с проверками: связь и все смены головок (T) по текущей раскладке."""
+    """Старт печати с проверками: связь, выбраны головки, зажаты шприцы, откалиброваны сопла."""
     job = ctx.job
     if job.active or not job.program:
         return
     if not ctx.link.connected:
         QtWidgets.QMessageBox.warning(parent, "Нет связи", "Нет связи с контроллером принтера.")
         return
-    p, st = job.program, ctx.link.main
-    skip = ()
-    if p.tool_changes and not st.tools_known:
-        if not _ask(parent, "Смена головок",
-                    "В программе есть смены головок (T), а шлюз ещё не сообщил, где стоят головки.\n"
-                    "Проверить смены заранее нельзя.", "Печатать без проверки"):
-            return
-    n = job.first_tool_conflict()
-    if n is not None:
-        if not _ask(parent, "Смена головки",
-                    f"Программа начинается с T{n}, а головка {n} уже на сопле.\n"
-                    f"Шлюз на такую команду отдаёт головку в манипулятор и останавливается с ошибкой.",
-                    f"Не отправлять T{n} и печатать"):
-            return
-        skip = (p.first_tool_line,)
-    plan = job.tool_plan(skip)
-    if plan:
-        idx, tool, what, fatal = plan[0]
-        line = f"Строка {p.src_lines[idx]}: T{tool} — {what}." if idx < len(p.src_lines) else f"T{tool} — {what}."
-        if fatal:
-            _ask(parent, "Смена головки", line + "\n\nИсправьте программу или раскладку головок "
-                                               "(«Калибровка → Инструмент»).", None, QtWidgets.QMessageBox.Critical)
-            return
-        if not _ask(parent, "Смена головки", line + "\n\nПечать дойдёт до этой строки и остановится.",
-                    "Печатать всё равно"):
-            return
-    job.start(skip)
+    p = job.program
+    mask = ctx.heads.mask
+    if not mask and not p.sets_mask:
+        _ask(parent, "Головки", "Не выбрана ни одна головка для печати.", None, QtWidgets.QMessageBox.Critical)
+        return
+    heads = config.heads_of(mask | p.used_mask)
+    warn = []
+    loose = [n for n in heads if not ctx.heads.clamped[n - 1]]
+    if loose:
+        warn.append(f"Шприцы не зажаты (по данным пульта): головки {', '.join(map(str, loose))}.")
+    if ctx.settings.autocalibration:
+        offs = ctx.link.offsets
+        nocal = [n for n in heads if offs[n - 1] is None]
+        if nocal:
+            warn.append(f"Шлюз не прислал поправки Z для головок {', '.join(map(str, nocal))} — "
+                        f"их высота может не совпадать. Откалибруйте лазером («Калибровка»).")
+    if not ctx.link.homed:
+        warn.append("Базирование (Home) в этом сеансе не выполнялось.")
+    if warn and not _ask(parent, "Перед печатью", "\n\n".join(warn), "Печатать всё равно"):
+        return
+    job.start()
