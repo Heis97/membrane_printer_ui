@@ -11,7 +11,14 @@ M587/M577/M589/M140 плат и M596–M643 шлюза. Для мембранн�
                         в шлюзе Fabion M631 без номера калибровал XYZ активного шприца;
   M651 <n> <dz>       — задать поправку Z головки n вручную, мм;
   M652                — прислать поправки (ответ строкой «off …»);
-  G1 A… B…            — поворот стола в программе; хвост st2 с A, B, Z4–Z6, E4–E6.
+  M623                — базирование обеих плат;
+  M624 <0..5>         — захват шприца головки (каретка поршня до концевика штока, затем серво);
+  M625 <0..5|-1> <1|0> — серво зажима головки (−1 — все), шлюз двигает их по одному;
+  M626 [0..5]         — базирование каретки поршня головки (без номера — выбранных);
+  M653 W | A | <мм>   — стол (оба мотора платы 2): рабочее положение / убрать / в положение;
+  M654                — базирование стола.
+Хвост st2: два мотора стола (мм), Z4–Z6, E4–E6 — по номерам головок.
+По схеме: плата 1 — X, Y, головки 4–6; плата 2 — стол, головки 1–3.
 
 Телеметрия: строки «st1 …» и «st2 …» (см. parse_state_line) и «off …» (parse_offsets_line).
 """
@@ -23,8 +30,8 @@ from dataclasses import dataclass, field
 from . import config
 
 AXIS_NAMES = {
-    1: ["X", "Y", "Z1", "E1", "Z2", "E2", "Z3", "E3"],
-    2: ["A", "B", "Z4", "E4", "Z5", "E5", "Z6", "E6"],
+    1: ["X", "Y", "Z4", "E4", "Z5", "E5", "Z6", "E6"],
+    2: ["Стол 1", "Стол 2", "Z1", "E1", "Z2", "E2", "Z3", "E3"],
 }
 
 
@@ -88,17 +95,21 @@ class Cmd:
         h = config.HEADS[n - 1]
         return Cmd.motor_stop(h["board"], h["e"])
 
-    # ── Зажим шприца ──
-    @staticmethod
-    def servo(board: str, index: int, angle: float) -> str:
-        """Угол 0..180° → ширина импульса в тактах прошивки (M577 V — такты управления)."""
-        us = config.SERVO_US_MIN + max(0.0, min(180.0, float(angle))) / 180.0 * (config.SERVO_US_MAX - config.SERVO_US_MIN)
-        return f"{board} M577 I{int(index)} V{round(us * config.CONTROL_HZ / 1e6)}"
-
+    # ── Зажим шприца (через шлюз: положения из его настроек, серво — по одному) ──
     @staticmethod
     def clamp(n: int, closed: bool) -> str:
-        h = config.HEADS[n - 1]
-        return Cmd.servo(h["board"], h["servo"], config.SERVO_CLOSED if closed else config.SERVO_OPEN)
+        """n — головка 1..6; 0 — все шесть."""
+        return f"main M625 {int(n) - 1} {1 if closed else 0}"
+
+    @staticmethod
+    def grip(n: int) -> str:
+        """Захват шприца головки n: поршень до концевика штока, затем серво зажимает (делает плата)."""
+        return f"main M624 {int(n) - 1}"
+
+    @staticmethod
+    def piston_home(n: int = 0) -> str:
+        """Базирование каретки поршня головки n (0 — всех выбранных)."""
+        return f"main M626 {int(n) - 1}" if n else "main M626"
 
     # ── Какие головки печатают ──
     @staticmethod
@@ -117,25 +128,28 @@ class Cmd:
 
     REQUEST_OFFSETS = "main M652"
 
-    # ── Поворотный стол ──
+    # ── Стол: два мотора платы 2, всегда вместе ──
     @staticmethod
-    def table_step(axis: dict, deg: float, speed: float) -> list[str]:
-        return [Cmd.motor_speed(axis["board"], axis["motor"], speed),
-                Cmd.motor_move(axis["board"], axis["motor"], deg)]
+    def table_step(dist: float, speed: float) -> list[str]:
+        """Оба мотора стола на dist мм (относительно)."""
+        res = []
+        for a in config.TABLE_AXES:
+            res.append(Cmd.motor_speed(a["board"], a["motor"], speed))
+        for a in config.TABLE_AXES:
+            res.append(Cmd.motor_move(a["board"], a["motor"], dist))
+        return res
 
     @staticmethod
-    def table_stop(axis: dict) -> str:
-        return Cmd.motor_stop(axis["board"], axis["motor"])
+    def table_stop() -> list[str]:
+        return [Cmd.motor_stop(a["board"], a["motor"]) for a in config.TABLE_AXES]
+
+    TABLE_HOME = "main M654"
+    TABLE_WORK = "main M653 W"
+    TABLE_AWAY = "main M653 A"
 
     @staticmethod
-    def table_home(axis: dict) -> str:
-        return Cmd.motor_home(axis["board"], axis["motor"])
-
-    @staticmethod
-    def table_goto(a: float | None, b: float | None, speed: float) -> list[str]:
-        """Повернуть стол в абсолютное положение — программой из одной строки G1 A… B…."""
-        words = (f" A{a:.3f}" if a is not None else "") + (f" B{b:.3f}" if b is not None else "")
-        return ["main M597 2", "main M598 0", f"main M596 G1{words} F{speed * 60:.0f}", "main M597 0"]
+    def table_goto(mm: float) -> str:
+        return f"main M653 {float(mm):.3f}"
 
     # ── Термостол (только нагрев, Marlin M140) ──
     @staticmethod
@@ -164,7 +178,7 @@ class Cmd:
     STOP_ALL = "main M700"
 
     # ── Базирование, нулевая точка, настройки ──
-    # X12 — делитель скорости поиска концевиков (как G28 в шлюзе): сначала все Z, затем X, Y / A, B
+    # X12 — делитель скорости поиска концевиков (как G28 в шлюзе): сначала все Z, затем X, Y / стол
     HOME = ["num1 M589 X12", "num2 M589 X12"]
     MOVE_TO_ZERO = "main M615"
     LOAD_SETTINGS = "main M614"
@@ -205,7 +219,7 @@ def emergency_stop_sequence() -> list[str]:
 
 def stop_sequence() -> list[str]:
     """«Стоп»: программа и движение. Шлюз Fabion по M700 останавливает только плату 1,
-    поэтому плате 2 (Z4–Z6, E4–E6, стол) — своя команда."""
+    поэтому плате 2 (Z1–Z3, E1–E3, стол) — своя команда."""
     return [Cmd.STOP_ALL, "num2 M589 S"]
 
 
@@ -224,7 +238,7 @@ def stop_sequence() -> list[str]:
 #   « mmmmmm xc yc zc xm ym zm xt yt zt СК Z1 Z2 Z3 E1 E2 E3»
 #   mmmmmm — 6 цифр: головка 1..6 печатает (1) или нет (0); у шлюза Fabion здесь «0000t»
 #   (5 цифр, t — активный шприц 0..2) — тоже разбирается.
-# Хвост от шлюза к st2: « A B Z4 Z5 Z6 E4 E5 E6» — градусы и мм.
+# Хвост от шлюза к st2: « A B Z4 Z5 Z6 E4 E5 E6» — A, B — два мотора стола, всё в мм.
 # Числа — с точкой или запятой (локаль ПК шлюза).
 
 VALUE_COUNT = {0: 9, 1: 8, 2: 3, 3: 8, 4: 8}
@@ -283,7 +297,7 @@ class BoardState:
     mask: int = -1             # головки, которые печатают; -1 — шлюз не сообщает
     heads_z: list = field(default_factory=lambda: [None] * 3)   # Z головок этой платы, мм
     heads_e: list = field(default_factory=lambda: [None] * 3)   # E головок этой платы, мм
-    table: list = field(default_factory=lambda: [None, None])   # A, B (только st2), °
+    table: list = field(default_factory=lambda: [None, None])   # два мотора стола (только st2), мм
 
     def copy(self) -> "BoardState":
         return copy.deepcopy(self)

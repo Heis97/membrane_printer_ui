@@ -58,8 +58,8 @@ class HomePage(QtWidgets.QWidget):
         row1.addWidget(job, 3)
 
         ready = Card("Готовность принтера")
-        self.led_b1 = Led("Плата 1: X, Y, головки 1–3")
-        self.led_b2 = Led("Плата 2: стол, головки 4–6")
+        self.led_b1 = Led("Плата 1: X, Y, головки 4–6")
+        self.led_b2 = Led("Плата 2: стол, головки 1–3")
         self.led_home = Led("Базирование (Home) выполнено")
         self.led_cal = Led("Высоты сопел откалиброваны")
         self.led_bed = Led("Стол: нагрев выключен")
@@ -84,16 +84,16 @@ class HomePage(QtWidgets.QWidget):
         heads.add(grid)
         lay.addWidget(heads)
 
-        # ── ряд 3: термостол, поворотный стол, координаты ──
+        # ── ряд 3: термостол, стол, координаты ──
         row3 = QtWidgets.QHBoxLayout()
         row3.setSpacing(20)
         row3.addWidget(BedCard(ctx), 1)
 
-        table = Card("Поворотный стол")
+        table = Card("Стол")
         tt = QtWidgets.QHBoxLayout()
         self.t_axes = []
         for a in config.TABLE_AXES:
-            t = Tile(f"{a['name']}, °", "—", "MidValue", reserve="-000.0")
+            t = Tile(f"{a['name']}, {config.TABLE_UNIT}", "—", "MidValue", reserve="-000.0")
             self.t_axes.append(t)
             tt.addWidget(t)
         table.add(tt)

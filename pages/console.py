@@ -37,7 +37,7 @@ TELEMETRY_ROWS += [
     ("Головки печатают", lambda s: config.mask_text(s.mask) if s.mask >= 0 else "—"),
     ("Z головок, мм", lambda s: " ".join(_opt(v) for v in s.heads_z)),
     ("E головок, мм", lambda s: " ".join(_opt(v) for v in s.heads_e)),
-    ("Стол A B, °", lambda s: " ".join(_opt(v, "{:.1f}") for v in s.table)),
+    ("Стол (2 мотора), мм", lambda s: " ".join(_opt(v, "{:.1f}") for v in s.table)),
 ]
 TELEMETRY_ROWS += [(f"Мотор {i}: шаги", lambda s, i=i: s.pos_steps[i]) for i in range(8)]
 from ..widgets import Card, Segmented, ToggleButton, button, label

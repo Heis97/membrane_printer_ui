@@ -5,7 +5,7 @@
 convert_g_code_to_stepperframes — стандартный G-код, как в шлюзе Fabion).
 
 Что понимает шлюз:
-- G0 / G1 X Y Z E F — движение; A B — поворот стола (НОВОЕ, см. PROTOCOL.md);
+- G0 / G1 X Y Z E F — движение; слова A B (стол) шлюз пропускает — стол только с пульта;
 - G2 / G3 (I J или R) — дуги; G4 P<мс> / S<с> — пауза; G28 — базирование;
 - G90 / G91, M82 / M83, G92 — абсолютные/относительные координаты и E;
 - M140 / M190 S<°C> — термостол (M190 ждёт нагрева); M106 / M107 — выходы;
@@ -70,7 +70,7 @@ class Report:
     tools: list = field(default_factory=list)            # T по порядку
     masks: list = field(default_factory=list)            # маски M650 / T по порядку
     plates: list = field(default_factory=list)           # G54 X по порядку
-    table_moves: int = 0                                 # строк с A / B
+    table_moves: int = 0                                 # строк с A / B (шлюз их пропускает)
 
     def note(self, text: str):
         if text not in self.notes:
@@ -79,7 +79,7 @@ class Report:
     def summary(self) -> str:
         s = f"{self.src_count} строк уходит в шлюз без изменений; движений {self.moves}"
         if self.table_moves:
-            s += f" (поворот стола — {self.table_moves})"
+            s += f" (слова A/B стола в {self.table_moves} строках шлюз пропустит — стол только с пульта)"
         if self.passed:
             s += "; команды: " + ", ".join(f"{k}×{v}" for k, v in self.passed.most_common())
         if self.dropped:
@@ -247,7 +247,7 @@ def parse(text: str, mask: int | None = None) -> Program:
                 for k in (0, 1):
                     if rot[k] is not None:
                         nv = table[k] + rot[k] if pos_rel else rot[k]
-                        rot_dt = max(rot_dt, abs(nv - table[k]) / max(vel, 1.0))
+                        rot_dt = 0.0                     # шлюз стол в программе не двигает
                         table[k] = nv
             lp = new
             p_abs = [lp[i] + off[i] for i in range(3)]

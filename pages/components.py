@@ -148,6 +148,10 @@ class HeadCard(Card):
         self.clamp = ToggleButton("Зажим шприца", lambda on: ctx.heads.set_clamp(n, on))
         self.clamp.setToolTip("Сервопривод зажима: нажата — шприц зажат")
         row.addWidget(self.clamp, 1)
+        grip = button("Захватить", None, lambda: ctx.link.send(Cmd.grip(n)),
+                      "Каретка поршня едет до концевика штока, затем серво зажимает шприц (main M624). "
+                      "Шприца нет — каретка остановится на нижнем концевике без захвата")
+        row.addWidget(grip)
         if z_jog:
             self.z_up = HoldButton("▲ Z", lambda s: self._z(s, 1))
             self.z_dn = HoldButton("▼ Z", lambda s: self._z(s, -1))

@@ -1,4 +1,4 @@
-"""Стол и гидравлика: поворотный стол (оси A и B платы 2), термостол, реле насосов и клапанов."""
+"""Стол и гидравлика: стол (два мотора платы 2, только убрать / вернуть), термостол, реле насосов и клапанов."""
 from __future__ import annotations
 
 from PyQt5 import QtWidgets
@@ -10,67 +10,51 @@ from ..theme import BRAND
 from ..widgets import Card, HoldButton, Segmented, Stepper, Tile, ToggleButton, button, label
 from .components import BedCard, page_layout
 
-HOLD_DEG = 100000.0             # «пока держишь»: ход заведомо больше, стоп — S0
-
-
-class AxisRow(QtWidgets.QWidget):
-    """Одна ось стола: угол, поворот кнопками, «домой», поворот в заданный угол."""
-
-    def __init__(self, ctx: Ctx, index: int, panel: "TablePanel"):
-        super().__init__()
-        self.ctx, self.i, self.panel = ctx, index, panel
-        self.ax = config.TABLE_AXES[index]
-        lay = QtWidgets.QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(12)
-        self.cur = Tile(f"{self.ax['name']} ({self.ax['key']}), °", "—", "CoordValue", reserve="-000.0")
-        self.cur.setMinimumWidth(230)
-        lay.addWidget(self.cur)
-        self.b_neg = HoldButton("◀  −", lambda s: self._jog(s, -1), kind="jog")
-        self.b_pos = HoldButton("+  ▶", lambda s: self._jog(s, 1), kind="jog")
-        for b in (self.b_neg, self.b_pos):
-            b.setMinimumWidth(130)
-            lay.addWidget(b)
-        lay.addWidget(button("⌂", None, lambda: ctx.link.send(Cmd.table_home(self.ax)),
-                             f"Поиск нуля оси {self.ax['key']}"))
-        lay.addSpacing(16)
-        lay.addWidget(label("В угол", "Muted"))
-        self.target = Stepper(0.0, self.ax["min"], self.ax["max"], 1.0, " °", 1)
-        lay.addWidget(self.target, 1)
-        lay.addWidget(button("Повернуть", "primary", self._goto,
-                             f"Программа «G1 {self.ax['key']}…» — абсолютный угол"))
-
-    def _jog(self, pressed: bool, direction: int):
-        s = self.ctx.settings
-        if self.panel.mode.value() == "step":
-            if pressed:
-                self.ctx.link.send_many(Cmd.table_step(self.ax, direction * s.table_step, s.table_speed))
-            return
-        if pressed:
-            self.ctx.link.send_many(Cmd.table_step(self.ax, direction * HOLD_DEG, s.table_speed))
-        else:
-            self.ctx.link.send(Cmd.table_stop(self.ax))
-
-    def _goto(self):
-        v = self.target.value()
-        a, b = (v, None) if self.ax["key"] == "A" else (None, v)
-        self.ctx.link.send_many(Cmd.table_goto(a, b, self.ctx.settings.table_speed))
-
-    def set_angle(self, v):
-        self.cur.set("—" if v is None else f"{v:.1f}")
+HOLD_MM = 100000.0              # «пока держишь»: ход заведомо больше, стоп — S0
 
 
 class TablePanel(Card):
+    """Стол: два мотора платы 2 ходят всегда вместе. Только убрать / вернуть — в печати не участвует."""
+
     def __init__(self, ctx: Ctx):
-        super().__init__("Поворотный стол", "Плата 2, оси X1 и X2. В программе — слова A и B: G1 A30 B-10")
+        super().__init__("Стол", "Плата 2, два мотора (порты X и Y) — всегда вместе. "
+                                 "Положения «рабочее» и «убран» — в настройках шлюза (table_work_mm, table_away_mm)")
         self.ctx = ctx
         self.setStyleSheet(f"QFrame#Card {{ border-top: 6px solid {BRAND['magenta']}; }}")
         s = ctx.settings
+
+        # положения двух моторов
+        tiles = QtWidgets.QHBoxLayout()
+        tiles.setSpacing(12)
+        self.tiles = []
+        for a in config.TABLE_AXES:
+            t = Tile(f"{a['name']}, {config.TABLE_UNIT}", "—", "CoordValue", reserve="-0000.0")
+            t.setMinimumWidth(230)
+            self.tiles.append(t)
+            tiles.addWidget(t)
+        tiles.addStretch(1)
+        self.add(tiles)
+
+        # главные кнопки
+        main = QtWidgets.QHBoxLayout()
+        main.setSpacing(12)
+        main.addWidget(button("Рабочее положение", "primary", lambda: ctx.link.send(Cmd.TABLE_WORK),
+                              "main M653 W — оба мотора в table_work_mm"))
+        main.addWidget(button("Убрать стол", "primary", lambda: ctx.link.send(Cmd.TABLE_AWAY),
+                              "main M653 A — оба мотора в table_away_mm"))
+        main.addWidget(button("⌂  Базирование стола", None, lambda: ctx.link.send(Cmd.TABLE_HOME),
+                              "main M654 — каждый мотор до своего концевика"))
+        main.addWidget(button("■  Стоп стола", "danger", lambda: ctx.link.send_many(Cmd.table_stop())))
+        main.addStretch(1)
+        self.add(main)
+
+        # ручное движение обоих моторов
         g = QtWidgets.QGridLayout()
         g.setHorizontalSpacing(14)
         g.setVerticalSpacing(10)
         g.addWidget(label("Скорость", "Muted"), 0, 0)
-        self.speed = Stepper(s.table_speed, config.TABLE_SPEED_MIN, config.TABLE_SPEED_MAX, 1.0, " °/с", 1)
+        self.speed = Stepper(s.table_speed, config.TABLE_SPEED_MIN, config.TABLE_SPEED_MAX, 1.0,
+                             f" {config.TABLE_UNIT}/с", 1)
         self.speed.valueChanged.connect(self._speed)
         g.addWidget(self.speed, 0, 1)
         g.addWidget(label("Режим", "Muted"), 1, 0)
@@ -78,23 +62,42 @@ class TablePanel(Card):
         self.mode.changed.connect(lambda _m: self._sync())
         g.addWidget(self.mode, 1, 1)
         g.addWidget(label("Шаг", "Muted"), 2, 0)
-        self.step = Segmented([(f"{v:g}°", v) for v in config.TABLE_STEPS], s.table_step)
+        self.step = Segmented([(f"{v:g} {config.TABLE_UNIT}", v) for v in config.TABLE_STEPS],
+                              s.table_step if s.table_step in config.TABLE_STEPS else config.TABLE_STEPS[2])
         self.step.changed.connect(self._step)
         g.addWidget(self.step, 2, 1)
         g.setColumnStretch(1, 1)
         self.add(g)
-        self.rows = [AxisRow(ctx, i, self) for i in range(len(config.TABLE_AXES))]
-        for r in self.rows:
-            self.add(r)
-        br = QtWidgets.QHBoxLayout()
-        br.addWidget(button("Обе оси в 0°", None,
-                            lambda: ctx.link.send_many(Cmd.table_goto(0.0, 0.0, ctx.settings.table_speed))))
-        br.addWidget(button("■  Стоп стола", "danger",
-                            lambda: ctx.link.send_many([Cmd.table_stop(a) for a in config.TABLE_AXES])))
-        br.addStretch(1)
-        self.add(br)
+
+        jog = QtWidgets.QHBoxLayout()
+        jog.setSpacing(12)
+        self.b_neg = HoldButton("◀  −", lambda p: self._jog(p, -1), kind="jog")
+        self.b_pos = HoldButton("+  ▶", lambda p: self._jog(p, 1), kind="jog")
+        for b in (self.b_neg, self.b_pos):
+            b.setMinimumWidth(130)
+            jog.addWidget(b)
+        jog.addSpacing(16)
+        jog.addWidget(label("В положение", "Muted"))
+        self.target = Stepper(0.0, config.TABLE_AXES[0]["min"], config.TABLE_AXES[0]["max"], 1.0,
+                              f" {config.TABLE_UNIT}", 1)
+        jog.addWidget(self.target, 1)
+        jog.addWidget(button("Переместить", None, lambda: ctx.link.send(Cmd.table_goto(self.target.value())),
+                             "main M653 <мм> — оба мотора в это положение"))
+        self.add(jog)
+
         ctx.link.state_changed.connect(self._on_state)
         self._sync()
+
+    def _jog(self, pressed: bool, direction: int):
+        s = self.ctx.settings
+        if self.mode.value() == "step":
+            if pressed:
+                self.ctx.link.send_many(Cmd.table_step(direction * s.table_step, s.table_speed))
+            return
+        if pressed:
+            self.ctx.link.send_many(Cmd.table_step(direction * HOLD_MM, s.table_speed))
+        else:
+            self.ctx.link.send_many(Cmd.table_stop())
 
     def _speed(self, v):
         self.ctx.settings.table_speed = float(v)
@@ -109,8 +112,8 @@ class TablePanel(Card):
 
     def _on_state(self, board, st):
         if board == 2:
-            for r, v in zip(self.rows, st.table):
-                r.set_angle(v)
+            for t, v in zip(self.tiles, st.table):
+                t.set("—" if v is None else f"{v:.1f}")
 
 
 class HydraulicsCard(Card):

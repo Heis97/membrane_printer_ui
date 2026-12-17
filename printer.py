@@ -30,7 +30,7 @@ HOME_TIMEOUT_S = 180.0
 # стол или подменяют программу / систему координат / набор головок — печать бы оборвалась.
 # Разрешены: стоп (M700, M589 S), нагрев стола, реле гидравлики, коэффициенты M617/M618.
 _LOCK_MAIN = ("M597 2", "M611", "M612", "M614", "M615", "M631", "M637", "M640", "M641",
-              "M650", "M651")
+              "M650", "M651", "M623", "M624", "M625", "M626", "M653", "M654")
 
 
 def motion_command(cmd: str) -> bool:
@@ -300,6 +300,16 @@ class _Simulator(QtCore.QObject):
                 self._send_offsets()
         elif c == "M652":
             self._send_offsets()
+        elif c == "M653" and args:                  # стол: оба мотора в положение (демо: W = 0, A = 150 мм)
+            a = args[0].upper()
+            t = 0.0 if a == "W" else 150.0 if a == "A" else float(a)
+            for m in self.table:
+                m.speed = max(m.speed, 20.0)
+                m.target = t
+        elif c == "M654":
+            for m in self.table:
+                m.speed = max(m.speed, 20.0)
+                m.target = 0.0
         elif c == "M618" and args:
             self.k_vel = max(float(args[0]), 1.0) / 100.0
 
@@ -362,7 +372,7 @@ class _Simulator(QtCore.QObject):
                 ("probe", k), ("z_one", k, self.PARK_Z, 10.0)]
 
     def _load_program(self, lines: list[str]):
-        """Программа → действия: движения (X Y Z E A B), паузы, M650 / T, G54, нагрев."""
+        """Программа → действия: движения (X Y Z E), паузы, M650 / T, G54, нагрев. A/B — пропускаются."""
         acts = []
         p = [0.0, 0.0, 0.0]
         tab = [self.table[0].pos, self.table[1].pos]
@@ -385,7 +395,7 @@ class _Simulator(QtCore.QObject):
                     p = [p[0] + words.get("X", 0), p[1] + words.get("Y", 0), p[2] + words.get("Z", 0)]
                 else:
                     p = [words.get("X", p[0]), words.get("Y", p[1]), words.get("Z", p[2])]
-                tab = [words.get("A", tab[0]), words.get("B", tab[1])]
+                # слова A/B (стол) шлюз пропускает — стол в программе не двигается
                 if "F" in words:
                     vel = words["F"] / 60.0
                 if first:
