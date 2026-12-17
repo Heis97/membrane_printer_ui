@@ -671,7 +671,7 @@ class PrinterLink(QtCore.QObject):
         c = " ".join(cmd.split())
         if c.startswith("main M612"):
             self.zero_changed.emit()
-        if c == "num1 M589 X":
+        if c.startswith("num1 M589 X"):
             with self._lock:
                 self._home_wait = time.monotonic()
                 self._home_seen_move = False

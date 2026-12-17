@@ -4,10 +4,11 @@
 Команда без адресата шлюзом не исполняется.
 
 Основа — протокол шлюза Fabion (tcp_to_udp_fabion → tcp_to_udp_membraneprinter): команды
-M587/M577/M589/M140 плат и M596–M643 шлюза уже работают. Команды, которых в шлюзе пока
-нет, помечены «НОВОЕ» — их нужно добавить в шлюз (полное описание — PROTOCOL.md):
+M587/M577/M589/M140 плат и M596–M643 шлюза. Для мембранного принтера в шлюз добавлены
+(Membrane.cs, MembraneGateway.cs; полное описание — PROTOCOL.md):
   M650 <маска>        — какие головки печатают (бит 0 — головка 1);
   M631 <n>            — калибровка высоты сопла головки n лазером (0 — все выбранные);
+                        в шлюзе Fabion M631 без номера калибровал XYZ активного шприца;
   M651 <n> <dz>       — задать поправку Z головки n вручную, мм;
   M652                — прислать поправки (ответ строкой «off …»);
   G1 A… B…            — поворот стола в программе; хвост st2 с A, B, Z4–Z6, E4–E6.
@@ -89,15 +90,17 @@ class Cmd:
 
     # ── Зажим шприца ──
     @staticmethod
-    def servo(board: str, index: int, angle: int) -> str:
-        return f"{board} M577 I{int(index)} V{int(angle)}"
+    def servo(board: str, index: int, angle: float) -> str:
+        """Угол 0..180° → ширина импульса в тактах прошивки (M577 V — такты управления)."""
+        us = config.SERVO_US_MIN + max(0.0, min(180.0, float(angle))) / 180.0 * (config.SERVO_US_MAX - config.SERVO_US_MIN)
+        return f"{board} M577 I{int(index)} V{round(us * config.CONTROL_HZ / 1e6)}"
 
     @staticmethod
     def clamp(n: int, closed: bool) -> str:
         h = config.HEADS[n - 1]
         return Cmd.servo(h["board"], h["servo"], config.SERVO_CLOSED if closed else config.SERVO_OPEN)
 
-    # ── Какие головки печатают (НОВОЕ) ──
+    # ── Какие головки печатают ──
     @staticmethod
     def print_mask(mask: int) -> str:
         return f"main M650 {int(mask)}"
@@ -105,7 +108,7 @@ class Cmd:
     # ── Калибровка высоты сопел лазером (луч вдоль X) ──
     @staticmethod
     def calibrate(n: int = 0) -> str:
-        """n — головка 1..6; 0 — все выбранные по очереди (НОВОЕ: аргумент)."""
+        """n — головка 1..6; 0 — все выбранные по очереди."""
         return f"main M631 {int(n)}"
 
     @staticmethod
@@ -161,7 +164,8 @@ class Cmd:
     STOP_ALL = "main M700"
 
     # ── Базирование, нулевая точка, настройки ──
-    HOME = ["num1 M589 X", "num2 M589 X"]
+    # X12 — делитель скорости поиска концевиков (как G28 в шлюзе): сначала все Z, затем X, Y / A, B
+    HOME = ["num1 M589 X12", "num2 M589 X12"]
     MOVE_TO_ZERO = "main M615"
     LOAD_SETTINGS = "main M614"
     SET_ZERO = "main M612 0 0 0 0 1 1 1 1"
@@ -220,7 +224,7 @@ def stop_sequence() -> list[str]:
 #   « mmmmmm xc yc zc xm ym zm xt yt zt СК Z1 Z2 Z3 E1 E2 E3»
 #   mmmmmm — 6 цифр: головка 1..6 печатает (1) или нет (0); у шлюза Fabion здесь «0000t»
 #   (5 цифр, t — активный шприц 0..2) — тоже разбирается.
-# Хвост от шлюза к st2 (НОВОЕ): « A B Z4 Z5 Z6 E4 E5 E6» — градусы и мм.
+# Хвост от шлюза к st2: « A B Z4 Z5 Z6 E4 E5 E6» — градусы и мм.
 # Числа — с точкой или запятой (локаль ПК шлюза).
 
 VALUE_COUNT = {0: 9, 1: 8, 2: 3, 3: 8, 4: 8}

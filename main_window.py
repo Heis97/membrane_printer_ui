@@ -114,6 +114,11 @@ class AboutDialog(QtWidgets.QDialog):
         if not pm.isNull():
             logo.setPixmap(pm.scaledToWidth(480, Qt.SmoothTransformation))
         lay.addWidget(logo)
+        path = theme.partner_logo()
+        if path:
+            pl = QtWidgets.QLabel()
+            pl.setPixmap(QtGui.QPixmap(path).scaled(360, 110, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            lay.addWidget(pl)
         bar = QtWidgets.QFrame()
         bar.setObjectName("BrandBar")
         bar.setFixedHeight(5)
@@ -169,6 +174,12 @@ class MainWindow(QtWidgets.QWidget):
         else:
             logo.setText(config.APP_NAME)
         sl.addWidget(logo)
+        # логотип МИСИС — под логотипом 3dbio (если файл есть в assets)
+        self.partner = QtWidgets.QLabel()
+        self.partner.setObjectName("Logo")
+        sl.addSpacing(6)
+        sl.addWidget(self.partner)
+        self._partner_logo()
         sl.addWidget(label(config.APP_SUBTITLE, "BrandSub"))
         sl.addSpacing(14)
         bar = QtWidgets.QFrame()
@@ -340,10 +351,18 @@ class MainWindow(QtWidgets.QWidget):
             self.ctx.settings.theme = theme.THEME
             self.ctx.settings.save()
         self._theme_btn_text()
+        self._partner_logo()
         for page in self.pages.values():
             f = getattr(page, "theme_synced", None)
             if callable(f):
                 f(theme.THEME)
+
+    def _partner_logo(self):
+        path = theme.partner_logo()
+        pm = QtGui.QPixmap(path) if path else QtGui.QPixmap()
+        self.partner.setVisible(not pm.isNull())
+        if not pm.isNull():
+            self.partner.setPixmap(pm.scaled(190, 64, Qt.KeepAspectRatio, Qt.SmoothTransformation))
 
     def _theme_btn_text(self):
         self.theme_btn.setText("☀" if theme.THEME == "dark" else "☾")

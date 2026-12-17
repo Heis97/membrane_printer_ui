@@ -23,6 +23,19 @@ _ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 _CHECK = os.path.join(_ASSETS, "check.svg").replace("\\", "/")
 LOGO = os.path.join(_ASSETS, "logo.png")
 LOGO_FULL = os.path.join(_ASSETS, "logo_full.png")
+# Логотип МИСИС под логотипом 3dbio. Файл кладётся в assets: logo_misis.png (или .svg);
+# для тёмной темы можно положить светлый вариант logo_misis_dark.png (.svg) — иначе берётся обычный.
+
+
+def partner_logo() -> str | None:
+    """Путь к логотипу МИСИС для текущей темы; None — файла нет."""
+    names = (["logo_misis_dark"] if THEME == "dark" else []) + ["logo_misis"]
+    for n in names:
+        for ext in (".png", ".svg"):
+            p = os.path.join(_ASSETS, n + ext)
+            if os.path.exists(p):
+                return p
+    return None
 
 BRAND = {
     "lime": "#B7CE02",
