@@ -30,7 +30,7 @@ HOME_TIMEOUT_S = 180.0
 # стол или подменяют программу / систему координат / набор головок — печать бы оборвалась.
 # Разрешены: стоп (M700, M589 S), нагрев стола, реле гидравлики, коэффициенты M617/M618.
 _LOCK_MAIN = ("M597 2", "M611", "M612", "M614", "M615", "M631", "M637", "M640", "M641",
-              "M650", "M651", "M623", "M624", "M625", "M626", "M653", "M654")
+              "M650", "M651", "M623", "M624", "M625", "M626", "M653", "M654", "M655")
 
 
 def motion_command(cmd: str) -> bool:
@@ -573,8 +573,9 @@ class _Simulator(QtCore.QObject):
             v1 = [int(self.xy[0] * 80), int(self.xy[1] * 80)] + [int(z * 400) for z in z1] + [0] * 3
             v2 = [0] * 8
         else:
-            v1 = [t100, 0, self.bed_sp * 100]
-            v2 = [2300, 0, 0]
+            bed = [t100, 0, self.bed_sp * 100]          # стол — на плате BED_BOARD
+            idle = [2300, 0, 0]
+            v1, v2 = (bed, idle) if config.BED_BOARD == 1 else (idle, bed)
         lines = [format_state_line(1, send, v1, self.line_num[0], 0, flags1, tail1, self.comma),
                  format_state_line(2, send, v2, self.line_num[1], 0, flags2, tail2, self.comma)]
         self.link._ingest(lines)

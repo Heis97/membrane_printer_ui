@@ -157,14 +157,33 @@ class Cmd:
         """Уставка стола; 0 — нагрев выключен."""
         return f"num{config.BED_BOARD} M140 S{int(t)}"
 
-    # ── Выходы плат: num<плата> M581 A<0..255> I<выход> — реле гидравлики ──
+    # ── Выходы плат: num<плата> M581 A<0..255> I<выход> — ШИМ (лента, вентиляторы) ──
     @staticmethod
     def pwm(board: int, pin: int, value: int) -> str:
-        return f"num{int(board)} M581 A{int(value)} I{int(pin)}"
+        return f"num{int(board)} M581 A{int(max(0, min(255, value)))} I{int(pin)}"
 
+    # ── Реле гидравлики: num<плата> M579 I<реле 0..3> S<1|0> ──
     @staticmethod
     def relay(ch: dict, on: bool) -> str:
-        return Cmd.pwm(ch["board"], ch["pin"], 255 if on else 0)
+        return f"num{int(ch['board'])} M579 I{int(ch['pin'])} S{1 if on else 0}"
+
+    # ── Подсветка и вентиляторы платы 2 ──
+    @staticmethod
+    def rgb(r: int, g: int, b: int, level: int = 100) -> list[str]:
+        k = max(0, min(100, level)) / 100.0
+        return [Cmd.pwm(config.LIGHT_BOARD, o, round(v * k)) for o, v in zip(config.RGB_OUTPUTS, (r, g, b))]
+
+    @staticmethod
+    def fans(on: bool) -> list[str]:
+        return [Cmd.pwm(config.LIGHT_BOARD, o, 255 if on else 0) for o in config.FAN_POWER_OUTPUTS]
+
+    @staticmethod
+    def fan_speed(percent: int) -> str:
+        return Cmd.pwm(config.LIGHT_BOARD, config.FAN_SPEED_OUTPUT, round(max(0, min(100, percent)) * 2.55))
+
+    # ── Прижим поворотного стола (серво 3 и 4 платы 2, через шлюз) ──
+    TABLE_CLAMP = "main M655 1"
+    TABLE_RELEASE = "main M655 0"
 
     # ── Программа ──
     PROGRAM_PREPARE = ["main M598 0"]

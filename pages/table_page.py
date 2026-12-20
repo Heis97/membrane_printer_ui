@@ -46,6 +46,10 @@ class TablePanel(Card):
                               "main M654 — каждый мотор до своего концевика"))
         main.addWidget(button("■  Стоп стола", "danger", lambda: ctx.link.send_many(Cmd.table_stop())))
         main.addStretch(1)
+        main.addWidget(button("Прижать стол", None, lambda: ctx.link.send(Cmd.TABLE_CLAMP),
+                              "main M655 1 — серво прижима (плата 2) в положение «закрыто»"))
+        main.addWidget(button("Отпустить стол", None, lambda: ctx.link.send(Cmd.TABLE_RELEASE),
+                              "main M655 0 — серво прижима в положение «открыто»"))
         self.add(main)
 
         # ручное движение обоих моторов
@@ -117,7 +121,7 @@ class TablePanel(Card):
 
 
 class HydraulicsCard(Card):
-    """Реле насосов и клапанов (выходы плат, M581). Состав каналов — config.HYDRAULICS."""
+    """Реле насосов и клапанов (модуль реле платы 2, M579). Состав каналов — config.HYDRAULICS."""
 
     def __init__(self, ctx: Ctx):
         super().__init__("Гидравлика", "Реле клапанов и насосов. Каналы задаются в config.HYDRAULICS")
@@ -129,7 +133,7 @@ class HydraulicsCard(Card):
         for i, ch in enumerate(config.HYDRAULICS):
             icon = "⛲" if ch["kind"] == "pump" else "⧓"
             t = ToggleButton(f"{icon}  {ch['name']}", lambda on, k=i: ctx.hydro.set(k, on))
-            t.setToolTip(f"Плата {ch['board']}, выход {ch['pin']} (num{ch['board']} M581 I{ch['pin']})")
+            t.setToolTip(f"Плата {ch['board']}, реле {ch['pin'] + 1} (num{ch['board']} M579 I{ch['pin']} S1/S0)")
             t.setMinimumHeight(72)
             self.toggles.append(t)
             grid.addWidget(t, i // 2, i % 2)
@@ -137,6 +141,49 @@ class HydraulicsCard(Card):
         self.body.addStretch(1)
         self.add(button("Выключить всё", "danger", ctx.hydro.all_off))
         ctx.hydro.changed.connect(lambda k, on: self.toggles[k].set_silent(on))
+
+
+class LightCard(Card):
+    """Подсветка RGB и вентиляторы платы 2."""
+
+    def __init__(self, ctx: Ctx):
+        super().__init__("Подсветка и обдув", "Лента RGB — FAN1–FAN3, вентиляторы — FAN4, FAN5 и общий ШИМ скорости")
+        self.ctx = ctx
+        self.setStyleSheet(f"QFrame#Card {{ border-top: 6px solid {BRAND['yellow']}; }}")
+        self._color = (0, 0, 0)
+        g = QtWidgets.QGridLayout()
+        g.setHorizontalSpacing(14)
+        g.setVerticalSpacing(10)
+        g.addWidget(label("Цвет", "Muted"), 0, 0)
+        self.color = Segmented([(n, c) for n, c in config.RGB_PRESETS], (0, 0, 0))
+        self.color.changed.connect(self._set_color)
+        g.addWidget(self.color, 0, 1)
+        g.addWidget(label("Яркость", "Muted"), 1, 0)
+        self.level = Segmented([(f"{v} %", v) for v in config.LIGHT_LEVELS], 100)
+        self.level.changed.connect(lambda _v: self._send_light())
+        g.addWidget(self.level, 1, 1)
+        g.addWidget(label("Вентиляторы", "Muted"), 2, 0)
+        self.fans = ToggleButton("Вентиляторы", self._fans)
+        g.addWidget(self.fans, 2, 1)
+        g.addWidget(label("Скорость", "Muted"), 3, 0)
+        self.speed = Segmented([(f"{v} %", v) for v in config.FAN_SPEEDS], 100)
+        self.speed.changed.connect(lambda v: ctx.link.send(Cmd.fan_speed(v)))
+        g.addWidget(self.speed, 3, 1)
+        g.setColumnStretch(1, 1)
+        self.add(g)
+
+    def _set_color(self, c):
+        self._color = c
+        self._send_light()
+
+    def _send_light(self):
+        self.ctx.link.send_many(Cmd.rgb(*self._color, self.level.value() or 100))
+
+    def _fans(self, on: bool):
+        cmds = Cmd.fans(on)
+        if on:
+            cmds.append(Cmd.fan_speed(self.speed.value() or 100))
+        self.ctx.link.send_many(cmds)
 
 
 class TablePage(QtWidgets.QWidget):
@@ -152,4 +199,5 @@ class TablePage(QtWidgets.QWidget):
         row.addWidget(BedCard(ctx), 1)
         row.addWidget(HydraulicsCard(ctx), 2)
         lay.addLayout(row)
+        lay.addWidget(LightCard(ctx))
         lay.addStretch(1)
