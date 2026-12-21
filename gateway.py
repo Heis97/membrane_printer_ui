@@ -32,9 +32,12 @@ def process_running(path: str) -> bool:
     name = os.path.basename(path) or "tcp_to_udp.exe"
     try:
         if sys.platform.startswith("win"):
-            out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {name}", "/NH", "/FO", "CSV"],
-                                 capture_output=True, text=True, timeout=3,
-                                 creationflags=0x08000000).stdout          # CREATE_NO_WINDOW
+            # Вывод tasklist — в кодировке консоли (cp866 на русской Windows), не UTF-8.
+            # Читаем байты и берём только ASCII: имя exe латиницей, русский текст не нужен.
+            raw = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {name}", "/NH", "/FO", "CSV"],
+                                 capture_output=True, timeout=3,
+                                 creationflags=0x08000000).stdout or b""   # CREATE_NO_WINDOW
+            out = raw.decode("ascii", errors="ignore")
             return f'"{name.lower()}"' in out.lower()
         out = subprocess.run(["pgrep", "-f", name], capture_output=True, text=True, timeout=3)
         return out.returncode == 0
