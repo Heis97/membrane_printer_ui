@@ -67,8 +67,8 @@ class HomePage(QtWidgets.QWidget):
             ready.add(w)
         ready.body.addStretch(1)
         rb = QtWidgets.QHBoxLayout()
-        rb.addWidget(button("⌂  Home", None, lambda: ctx.link.send_many(Cmd.HOME),
-                            "Базирование всех осей обеих плат"))
+        rb.addWidget(button("⌂  Home", None, lambda: ctx.link.send_many(Cmd.home(ctx.heads.mask)),
+                            "Базирование X, Y и Z выбранных головок (невыбранные головки не двигаются)"))
         rb.addWidget(button("Калибровка", None, lambda: ctx.navigate("calib")))
         ready.add(rb)
         row1.addWidget(ready, 2)

@@ -247,7 +247,7 @@ class ManualPage(QtWidgets.QWidget):
         xy, z = jog_handlers(ctx)
         jr = QtWidgets.QHBoxLayout()
         jr.setSpacing(16)
-        jr.addWidget(JogPad(xy, z, on_home=lambda: ctx.link.send_many(Cmd.HOME), size=104, compact=True))
+        jr.addWidget(JogPad(xy, z, on_home=lambda: ctx.link.send_many(Cmd.home(ctx.heads.mask)), size=104, compact=True))
         jr.addWidget(JogSettings(ctx, stacked=True), 1)
         jog.add(jr)
         jog.body.addStretch(1)
@@ -275,7 +275,8 @@ class ManualPage(QtWidgets.QWidget):
         zr.addWidget(button("Перейти в 0", None, lambda: ctx.link.send(Cmd.MOVE_TO_ZERO)), 0, 1)
         zr.addWidget(button("Сбросить ноль", None, ctx.link.reset_zero,
                             "Ноль ручной СК — в ноль машины"), 1, 0)
-        zr.addWidget(button("⌂  Home — базирование", "primary", lambda: ctx.link.send_many(Cmd.HOME)), 1, 1)
+        zr.addWidget(button("⌂  Home — базирование", "primary", lambda: ctx.link.send_many(Cmd.home(ctx.heads.mask)),
+                            "X, Y и Z выбранных головок (невыбранные головки не двигаются)"), 1, 1)
         pos.add(zr)
         row.addWidget(pos, 1)
         lay.addLayout(row)

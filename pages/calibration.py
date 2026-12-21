@@ -67,8 +67,10 @@ class CalibrationPage(QtWidgets.QWidget):
         mech = Card("Кинематика")
         self.led_home = Led("Home выполнен")
         mech.add(self.led_home)
-        mech.add(button("⌂  Home — базирование", "primary", lambda: ctx.link.send_many(Cmd.HOME),
-                        "Обе платы: X, Y, Z1–Z6, стол"))
+        mech.add(button("⌂  Home — базирование", "primary", lambda: ctx.link.send_many(Cmd.home(ctx.heads.mask)),
+                        "X, Y и Z выбранных головок (невыбранные головки не двигаются)"))
+        mech.add(button("⌂  Home всех осей", None, lambda: ctx.link.send_many(Cmd.HOME_ALL),
+                        "Обе платы: Z всех шести головок, затем X, Y и стол — как раньше"))
         mech.add(button("Загрузить настройки в контроллер", None, lambda: ctx.link.send(Cmd.LOAD_SETTINGS),
                         "Шлюз перечитывает settings_printer.json и отправляет настройки моторов на платы"))
         mech.add(button("Настройки принтера…", None, lambda: printer_settings.open_dialog(self, ctx),

@@ -89,6 +89,10 @@ MATERIALS = [
     "Pluronic F-127",
 ]
 
+# Home (кнопки «⌂ Home»): X, Y и Z только выбранных головок. Стол — своей кнопкой на странице
+# «Стол и гидравлика»; True — базировать его и в общем Home (как было раньше).
+HOME_TABLE = False
+
 # ── Стол (плата 2, порты X и Y платы): два мотора, всегда вместе ────────
 # Стол только убирается и возвращается (в печати не участвует, слова A/B в G-коде шлюз
 # пропускает). Положения «рабочее» и «убран» — в settings_printer.json шлюза
@@ -98,6 +102,12 @@ TABLE_AXES = [
     {"key": "B", "name": "Стол, мотор 2", "board": "num2", "motor": 1, "min": -1000.0, "max": 1000.0},
 ]
 TABLE_UNIT = "мм"
+# Прижим стола: серво 3 и 4 платы 2 (M577 I<n> V<положение>). Единицы — как в settings_printer.json
+# (table_clamp_close_pos / table_clamp_open_pos): 1 ед. = 10 мкс импульса, 150 ≈ середина.
+TABLE_CLAMP_BOARD = "num2"
+TABLE_CLAMP_SERVOS = [3, 4]
+TABLE_CLAMP_MIN, TABLE_CLAMP_MAX = 50, 250
+TABLE_CLAMP_STEPS = [1, 2, 5, 10]
 TABLE_SPEED_MIN, TABLE_SPEED_MAX, TABLE_SPEED_DEFAULT = 1.0, 100.0, 20.0  # мм/с (ручное движение)
 TABLE_STEPS = [0.1, 1.0, 5.0, 10.0, 50.0, 100.0]                          # шаг, мм
 

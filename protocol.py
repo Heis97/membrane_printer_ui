@@ -198,6 +198,11 @@ class Cmd:
     def fan_speed(percent: int) -> str:
         return Cmd.pwm(config.LIGHT_BOARD, config.FAN_SPEED_OUTPUT, round(max(0, min(100, percent)) * 2.55))
 
+    # ── Серво напрямую: M577 I<серво> V<положение, ед. = 10 мкс> ──
+    @staticmethod
+    def servo_set(board: str, servo: int, value: int) -> str:
+        return f"{board} M577 I{int(servo)} V{int(value)}"
+
     # ── Прижим поворотного стола (серво 3 и 4 платы 2, через шлюз) ──
     TABLE_CLAMP = "main M655 1"
     TABLE_RELEASE = "main M655 0"
@@ -214,8 +219,23 @@ class Cmd:
     STOP_ALL = "main M700"
 
     # ── Базирование, нулевая точка, настройки ──
-    # X12 — делитель скорости поиска концевиков (как G28 в шлюзе): сначала все Z, затем X, Y / стол
-    HOME = ["num1 M589 X12", "num2 M589 X12"]
+    # X12 — делитель скорости поиска концевиков (как G28 в шлюзе): сначала Z, затем моторы 0 и 1.
+    # K<маска> — только Z этих моторов платы (бит n = мотор n), Q0 — моторы 0/1 не базировать.
+    HOME_ALL = ["num1 M589 X12", "num2 M589 X12"]       # все Z обеих плат, X, Y и стол
+
+    @staticmethod
+    def home(mask: int) -> list[str]:
+        """Базирование X, Y и Z только выбранных головок (mask — как M650, бит 0 — головка 1).
+        Плата 1: Z её выбранных головок, затем X, Y. Плата 2: Z её выбранных головок; стол —
+        если config.HOME_TABLE (иначе у него своя кнопка). Плате без дел команда не отправляется."""
+        zm = {"num1": 0, "num2": 0}
+        for n in config.heads_of(mask):
+            h = config.HEADS[n - 1]
+            zm[h["board"]] |= 1 << int(h["z"])
+        cmds = [f"num1 M589 X12 K{zm['num1']} Q1"]
+        if zm["num2"] or config.HOME_TABLE:
+            cmds.append(f"num2 M589 X12 K{zm['num2']} Q{1 if config.HOME_TABLE else 0}")
+        return cmds
     MOVE_TO_ZERO = "main M615"
     LOAD_SETTINGS = "main M614"
     SET_ZERO = "main M612 0 0 0 0 1 1 1 1"

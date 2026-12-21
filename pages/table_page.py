@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PyQt5 import QtWidgets
 
-from .. import config
+from .. import config, printer_settings
 from ..context import Ctx
 from ..protocol import Cmd
 from ..theme import BRAND
@@ -52,10 +52,6 @@ class TablePanel(Card):
         main.addWidget(button("■  Стоп стола", "danger", lambda: ctx.link.send_many(Cmd.table_stop()),
                               "Останавливает оба мотора, какой бы ни был выбран"))
         main.addStretch(1)
-        main.addWidget(button("Прижать стол", None, lambda: ctx.link.send(Cmd.TABLE_CLAMP),
-                              "main M655 1 — серво прижима (плата 2) в положение «закрыто»"))
-        main.addWidget(button("Отпустить стол", None, lambda: ctx.link.send(Cmd.TABLE_RELEASE),
-                              "main M655 0 — серво прижима в положение «открыто»"))
         self.add(main)
 
         # ручное движение: оба мотора или один
@@ -150,6 +146,155 @@ class TablePanel(Card):
                 t.set("—" if v is None else f"{v:.1f}")
 
 
+class ClampCard(Card):
+    """Прижим стола: серво 3 и 4 платы 2. «Прижать» / «Отпустить» — положения из настроек шлюза;
+    ручная доводка — M577 I<n> V<ед.>; текущее положение можно запомнить в настройках шлюза."""
+
+    def __init__(self, ctx: Ctx):
+        super().__init__("Прижим стола", "Серво 3 и 4 платы 2. Единицы — как в настройках шлюза "
+                                         "(1 ед. = 10 мкс импульса, 150 ≈ середина хода)")
+        self.ctx = ctx
+        self.setStyleSheet(f"QFrame#Card {{ border-top: 6px solid {BRAND['magenta']}; }}")
+        n = len(config.TABLE_CLAMP_SERVOS)
+        self.pos: list[int | None] = [None] * n      # последнее заданное положение (серво без обратной связи)
+
+        tiles = QtWidgets.QHBoxLayout()
+        tiles.setSpacing(12)
+        self.tiles = []
+        for k, sv in enumerate(config.TABLE_CLAMP_SERVOS):
+            t = Tile(f"Серво {k + 1} (M577 I{sv}), ед.", "—", "CoordValue", reserve="000")
+            t.setMinimumWidth(230)
+            t.setToolTip("Последнее заданное положение. «—» — с момента запуска пульта не задавалось")
+            self.tiles.append(t)
+            tiles.addWidget(t)
+        tiles.addStretch(1)
+        self.add(tiles)
+
+        main = QtWidgets.QHBoxLayout()
+        main.setSpacing(12)
+        main.addWidget(button("Прижать стол", "primary", lambda: self._preset(True),
+                              "main M655 1 — оба серво в «прижат» (table_clamp_close_pos)"))
+        main.addWidget(button("Отпустить стол", "primary", lambda: self._preset(False),
+                              "main M655 0 — оба серво в «отпущен» (table_clamp_open_pos)"))
+        main.addStretch(1)
+        self.add(main)
+
+        g = QtWidgets.QGridLayout()
+        g.setHorizontalSpacing(14)
+        g.setVerticalSpacing(10)
+        g.addWidget(label("Серво", "Muted"), 0, 0)
+        self.sel = Segmented([("Оба", BOTH)] + [(f"Серво {k + 1}", k) for k in range(n)], BOTH)
+        g.addWidget(self.sel, 0, 1)
+        g.addWidget(label("Шаг", "Muted"), 1, 0)
+        self.step = Segmented([(f"{v} ед.", v) for v in config.TABLE_CLAMP_STEPS], 2)
+        g.addWidget(self.step, 1, 1)
+        g.setColumnStretch(1, 1)
+        self.add(g)
+
+        jog = QtWidgets.QHBoxLayout()
+        jog.setSpacing(12)
+        for text, d in (("◀  −", -1), ("+  ▶", 1)):
+            b = button(text, "jog", lambda d=d: self._nudge(d),
+                       "Повернуть выбранные серво на шаг (держите — повторяется)")
+            b.setAutoRepeat(True)
+            b.setAutoRepeatDelay(400)
+            b.setAutoRepeatInterval(150)
+            b.setMinimumWidth(130)
+            jog.addWidget(b)
+        jog.addSpacing(16)
+        jog.addWidget(label("В положение", "Muted"))
+        self.target = Stepper(150, config.TABLE_CLAMP_MIN, config.TABLE_CLAMP_MAX, 1, " ед.")
+        jog.addWidget(self.target, 1)
+        jog.addWidget(button("Задать", None, self._goto, "Выбранные серво в это положение (M577 I<n> V<ед.>)"))
+        self.add(jog)
+
+        save = QtWidgets.QHBoxLayout()
+        save.setSpacing(12)
+        save.addWidget(button("Запомнить как «прижат»", None, lambda: self._remember(True),
+                              "Текущие положения выбранных серво → table_clamp_close_pos в settings_printer.json, "
+                              "затем шлюз перечитывает настройки (main M614)"))
+        save.addWidget(button("Запомнить как «отпущен»", None, lambda: self._remember(False),
+                              "Текущие положения выбранных серво → table_clamp_open_pos"))
+        save.addStretch(1)
+        self.add(save)
+
+    # --- выбор и состояние ---
+    def _selected(self) -> list[int]:
+        v = self.sel.value()
+        return list(range(len(self.pos))) if v in (None, BOTH) else [v]
+
+    def _show(self):
+        for t, p in zip(self.tiles, self.pos):
+            t.set("—" if p is None else str(p))
+
+    def _send(self, k: int, value: int) -> bool:
+        value = int(max(config.TABLE_CLAMP_MIN, min(config.TABLE_CLAMP_MAX, round(value))))
+        if not self.ctx.link.send(Cmd.servo_set(config.TABLE_CLAMP_BOARD, config.TABLE_CLAMP_SERVOS[k], value)):
+            return False
+        self.pos[k] = value
+        return True
+
+    def _settings(self):
+        """settings_printer.json шлюза (или None, если не открывается)."""
+        try:
+            m = printer_settings.SettingsModel(printer_settings.default_path(self.ctx.settings))
+            m.load()
+            return m
+        except (OSError, ValueError):
+            return None
+
+    # --- действия ---
+    def _preset(self, closed: bool):
+        if not self.ctx.link.send(Cmd.TABLE_CLAMP if closed else Cmd.TABLE_RELEASE):
+            return
+        m = self._settings()
+        key = "table_clamp_close_pos" if closed else "table_clamp_open_pos"
+        for k in range(len(self.pos)):
+            v = m.get(key, k) if m and m.has(key) else None
+            self.pos[k] = int(v) if isinstance(v, (int, float)) else None
+        self._show()
+
+    def _nudge(self, d: int):
+        step = int(self.step.value() or 1)
+        for k in self._selected():
+            base = self.pos[k] if self.pos[k] is not None else int(self.target.value())
+            self._send(k, base + d * step)
+        self._show()
+        sel = self._selected()
+        if len(sel) == 1 and self.pos[sel[0]] is not None:
+            self.target.set_value(self.pos[sel[0]])
+
+    def _goto(self):
+        for k in self._selected():
+            self._send(k, int(self.target.value()))
+        self._show()
+
+    def _remember(self, closed: bool):
+        key = "table_clamp_close_pos" if closed else "table_clamp_open_pos"
+        name = "«прижат»" if closed else "«отпущен»"
+        sel = [k for k in self._selected() if self.pos[k] is not None]
+        if not sel:
+            QtWidgets.QMessageBox.warning(self, "Прижим стола", "Положение выбранных серво ещё не задавалось.")
+            return
+        m = self._settings()
+        if m is None or not m.has(key):
+            QtWidgets.QMessageBox.warning(self, "Прижим стола",
+                                          f"Не удалось открыть settings_printer.json шлюза или в нём нет {key}.")
+            return
+        vals = ", ".join(f"серво {k + 1} = {self.pos[k]}" for k in sel)
+        r = QtWidgets.QMessageBox.question(self, "Прижим стола", f"Записать положение {name}: {vals}?")
+        if r != QtWidgets.QMessageBox.Yes:
+            return
+        try:
+            for k in sel:
+                m.set(key, k, int(self.pos[k]))
+            m.save()
+        except (OSError, IndexError, KeyError) as e:
+            QtWidgets.QMessageBox.warning(self, "Прижим стола", f"Не удалось записать: {e}")
+            return
+        self.ctx.link.send(Cmd.LOAD_SETTINGS)
+
+
 class HydraulicsCard(Card):
     """Реле насосов и клапанов (модуль реле платы 2, M579). Состав каналов — config.HYDRAULICS."""
 
@@ -224,6 +369,7 @@ class TablePage(QtWidgets.QWidget):
         self.ctx = ctx
         _, lay = page_layout(self)
         lay.addWidget(TablePanel(ctx))
+        lay.addWidget(ClampCard(ctx))
         row = QtWidgets.QHBoxLayout()
         row.setSpacing(20)
         row.addWidget(BedCard(ctx), 1)
