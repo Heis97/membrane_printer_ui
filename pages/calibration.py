@@ -26,8 +26,10 @@ class CalibrationPage(QtWidgets.QWidget):
 
         # ── высоты сопел ──
         nz = Card("Высоты сопел — лазер",
-                  "Луч идёт вдоль X. Каретка подводит головку к лучу, Z опускается, пока сопло его не перекроет. "
-                  "Поправка — высота сопла относительно головки 1; при печати шлюз добавляет её к Z каждой головки.")
+                  "Луч идёт вдоль X. Для каждой головки: Z вниз до луча (грубо), затем сопло чуть ниже и проход "
+                  "по Y с двух сторон — ось сопла посередине, затем над осью Z вниз до луча (точно). "
+                  "«Луч → стол» — своё у каждой головки (луч не строго параллелен столу): меряется один раз "
+                  "кнопкой «Стол» с соплом на столе. Поправка — высота сопла на столе относительно опорной головки.")
         top = QtWidgets.QHBoxLayout()
         self.led_laser = Led("Луч лазера: нет данных")
         top.addWidget(self.led_laser, 1)
@@ -37,7 +39,7 @@ class CalibrationPage(QtWidgets.QWidget):
         grid = QtWidgets.QGridLayout()
         grid.setHorizontalSpacing(18)
         grid.setVerticalSpacing(10)
-        for c, t in enumerate(("Головка", "Поправка Z, мм", "Состояние", "", "")):
+        for c, t in enumerate(("Головка", "Поправка Z, мм", "Луч → стол, мм", "Состояние", "", "", "")):
             grid.addWidget(label(t, "TileName"), 0, c)
         self.rows = []
         for i in range(config.N_HEADS):
@@ -45,15 +47,20 @@ class CalibrationPage(QtWidgets.QWidget):
             name = label(config.HEADS[i]["name"])
             styled(name, lambda k=i: f"font-weight:700; color:{head_color(k)}; font-size:20px;")
             val = ValueLabel("—", "-0.0000", "MidValue", Qt.AlignRight | Qt.AlignVCenter)
+            tab = ValueLabel("—", "≈-00.0000", "MidValue", Qt.AlignRight | Qt.AlignVCenter)
+            tab.setToolTip("Машинная Z касания стола минус Z, где сопло задело луч. «≈» — у этой головки "
+                           "не измерено, взято у первой измеренной")
             state = ValueLabel("нет данных", "задана вручную", "Muted")
             b_cal = button("Калибровать", "primary", lambda k=n: self._calibrate(k),
                            f"Калибровка высоты сопла головки {n} лазером (main M631 {n})")
-            b_set = button("✎", None, lambda k=n: self._edit(k), "Задать поправку вручную (main M651)")
+            b_tab = button("⊥ Стол", None, lambda k=n: self._table_touch(k),
+                           f"Сопло головки {n} опущено до стола — запомнить расстояние «луч → стол» (main M656 {n})")
+            b_set = button("✎", None, lambda k=n: self._edit(k), "Задать поправку или «луч → стол» вручную")
             b_set.setFixedWidth(72)
-            for c, w in enumerate((name, val, state, b_cal, b_set)):
+            for c, w in enumerate((name, val, tab, state, b_cal, b_tab, b_set)):
                 grid.addWidget(w, n, c)
-            self.rows.append((val, state))
-        grid.setColumnStretch(2, 1)
+            self.rows.append((val, state, tab))
+        grid.setColumnStretch(3, 1)
         nz.add(grid)
         nz.add(label("Калибровать выбранные головки по очереди:", "Muted"))
         nz.add(HeadChips(ctx, size=56, caption=False))
@@ -130,19 +137,51 @@ class CalibrationPage(QtWidgets.QWidget):
         if r == QtWidgets.QMessageBox.Yes:
             self.ctx.link.send(Cmd.calibrate(n))
 
+    def _table_touch(self, n: int):
+        offs = self.ctx.link.offsets
+        if not (self.ctx.link.calibrated >> (n - 1) & 1) and (not offs or offs[n - 1] is None):
+            QtWidgets.QMessageBox.warning(self, "Луч → стол", f"Головка {n} ещё не откалибрована лазером.")
+            return
+        r = QtWidgets.QMessageBox.question(
+            self, "Луч → стол",
+            f"Сопло головки {n} сейчас касается стола (лист бумаги еле протягивается)?\n\n"
+            f"Шлюз запомнит её текущую Z как касание стола. Меряйте в той точке стола, где головка "
+            f"печатает, опуская только эту головку (кнопки Z в её карточке на «Ручном»).")
+        if r == QtWidgets.QMessageBox.Yes:
+            self.ctx.link.send(Cmd.table_touch(n))
+
     def _edit(self, n: int):
+        what, ok = QtWidgets.QInputDialog.getItem(
+            self, "Головка " + str(n), "Что задать вручную:",
+            ["Поправка Z (относительно опорной головки)", "Луч → стол"], 0, False)
+        if not ok:
+            return
+        if what.startswith("Луч"):
+            t = self.ctx.link.table_dz
+            cur = t[n - 1] if t else 0.0
+            v, ok = QtWidgets.QInputDialog.getDouble(
+                self, "Луч → стол", f"Головка {n}: от Z касания луча до Z касания стола, мм",
+                cur, -100.0, 100.0, 4)
+            if ok:
+                self.ctx.link.send(Cmd.set_table_dz(n, v))
+            return
         cur = self.ctx.link.offsets[n - 1]
         v, ok = QtWidgets.QInputDialog.getDouble(
-            self, "Поправка Z", f"Головка {n}: поправка Z относительно головки 1, мм",
+            self, "Поправка Z", f"Головка {n}: поправка Z относительно опорной головки, мм",
             cur if cur is not None else 0.0, -20.0, 20.0, 4)
         if ok:
             self.ctx.link.send(Cmd.set_offset(n, v))
             self.ctx.link.send(Cmd.REQUEST_OFFSETS)
 
     def _on_offsets(self, offs, calibrated):
-        for i, (val, state) in enumerate(self.rows):
+        tab, tmask = self.ctx.link.table_dz, self.ctx.link.table_mask
+        for i, (val, state, tab_lbl) in enumerate(self.rows):
             v = offs[i] if offs and len(offs) > i else None
             val.setText("—" if v is None else f"{v:+.4f}")
+            if tab is None or tmask == 0:
+                tab_lbl.setText("—")
+            else:
+                tab_lbl.setText(("" if tmask >> i & 1 else "≈") + f"{tab[i]:.4f}")
             if v is None:
                 state.setText("нет данных")
             elif calibrated >> i & 1:

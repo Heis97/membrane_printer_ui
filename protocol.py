@@ -128,6 +128,16 @@ class Cmd:
 
     REQUEST_OFFSETS = "main M652"
 
+    # ── Расстояние «луч → стол» каждой головки (луч не параллелен столу) ──
+    @staticmethod
+    def table_touch(n: int) -> str:
+        """Запомнить: сопло головки n сейчас касается стола (шлюз берёт её текущую Z)."""
+        return f"main M656 {int(n)}"
+
+    @staticmethod
+    def set_table_dz(n: int, mm: float) -> str:
+        return f"main M656 {int(n)} {float(mm):.4f}"
+
     # ── Стол: два мотора платы 2 — вместе или по отдельности ──
     # motors — индексы в config.TABLE_AXES (0, 1); None — оба. Команды идут прямо на плату
     # (M587), сначала скорость всем, затем движение всем — моторы стартуют одновременно.
@@ -460,18 +470,25 @@ def _parse_tail2(st: BoardState, tail: list[str]):
         st.heads_z, st.heads_e = f[2:5], f[5:8]
 
 
-def parse_offsets_line(line: str) -> tuple[list[float], int] | None:
-    """«off dz1 … dz6 <маска откалиброванных>» → (поправки Z, маска)."""
+def parse_offsets_line(line: str) -> tuple[list[float], int, list | None, int] | None:
+    """«off dz1 … dz6 <маска откалиброванных> [t1 … t6 <маска измеренных>]» →
+    (поправки Z, маска, расстояния «луч → стол» или None у старого шлюза, их маска)."""
     tok = line.split()
-    if len(tok) < 1 + config.N_HEADS or tok[0] != "off":
+    n = config.N_HEADS
+    if len(tok) < 1 + n or tok[0] != "off":
         return None
-    f = _floats(tok[1:1 + config.N_HEADS])
+    f = _floats(tok[1:1 + n])
     if f is None:
         return None
     mask = 0
-    if len(tok) > 1 + config.N_HEADS and tok[1 + config.N_HEADS].isdigit():
-        mask = int(tok[1 + config.N_HEADS])
-    return f, mask
+    if len(tok) > 1 + n and tok[1 + n].isdigit():
+        mask = int(tok[1 + n])
+    table, tmask = None, 0
+    if len(tok) >= 2 + 2 * n:
+        table = _floats(tok[2 + n:2 + 2 * n])
+        if len(tok) > 2 + 2 * n and tok[2 + 2 * n].isdigit():
+            tmask = int(tok[2 + 2 * n])
+    return f, mask, table, tmask
 
 
 def format_state_line(board: int, send: int, vals: list, line_num: int = 0, ring: int = 0,

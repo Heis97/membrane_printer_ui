@@ -30,7 +30,7 @@ HOME_TIMEOUT_S = 180.0
 # стол или подменяют программу / систему координат / набор головок — печать бы оборвалась.
 # Разрешены: стоп (M700, M589 S), нагрев стола, реле гидравлики, коэффициенты M617/M618.
 _LOCK_MAIN = ("M597 2", "M611", "M612", "M614", "M615", "M631", "M637", "M640", "M641",
-              "M650", "M651", "M623", "M624", "M625", "M626", "M653", "M654", "M655")
+              "M650", "M651", "M623", "M624", "M625", "M626", "M653", "M654", "M655", "M656")
 
 
 def motion_command(cmd: str) -> bool:
@@ -175,6 +175,8 @@ class _Simulator(QtCore.QObject):
         self.true_off[0] = 0.0
         self.offsets = [0.0] * n                    # поправки Z, известные шлюзу
         self.calibrated = 0
+        self.table_dz = [0.0] * n                   # «луч → стол» (M656)
+        self.table_mask = 0
         self.mask = config.mask_of([1, 2, 3])
         self.jog_speed = 10.0
         self.manual_zero = [0.0, 0.0, 0.0]
@@ -293,6 +295,17 @@ class _Simulator(QtCore.QObject):
             for h in heads:
                 acts += self._calib_actions(h)
             self.queue = acts + [("sys", self.dest_sys)] + self.queue
+        elif c == "M656" and args:                  # «луч → стол» (демо: по текущей Z головки)
+            n = int(float(args[0]))
+            if 1 <= n <= config.N_HEADS:
+                k = n - 1
+                if len(args) >= 2 and args[1].upper() == "X":
+                    self.table_mask &= ~(1 << k)
+                else:
+                    v = float(args[1]) if len(args) >= 2 else self.zs[k].pos - (self.LASER_Z + self.offsets[k])
+                    self.table_dz[k] = round(v, 4)
+                    self.table_mask |= 1 << k
+                self._send_offsets()
         elif c == "M651" and len(args) >= 2:
             n = int(float(args[0]))
             if 1 <= n <= config.N_HEADS:
@@ -362,7 +375,8 @@ class _Simulator(QtCore.QObject):
 
     def _send_offsets(self):
         vals = " ".join(f"{o:.4f}" for o in self.offsets)
-        self.link._ingest([f"off {vals} {self.calibrated}"])
+        tab = " ".join(f"{t:.4f}" for t in self.table_dz)
+        self.link._ingest([f"off {vals} {self.calibrated} {tab} {self.table_mask}"])
 
     def _calib_actions(self, n: int) -> list:
         """Калибровка головки n: все Z вверх, сопло n к лучу, опускание до перекрытия луча."""
@@ -602,6 +616,8 @@ class PrinterLink(QtCore.QObject):
         self.states: dict[int, BoardState] = {1: BoardState(board=1), 2: BoardState(board=2)}
         self.offsets: list = [None] * config.N_HEADS     # None — шлюз ещё не прислал
         self.calibrated = 0
+        self.table_dz: list | None = None                # «луч → стол» головок, мм (None — шлюз не прислал)
+        self.table_mask = 0                              # у каких головок оно измерено
         self.connected = False
         self.homed = False
         self._lock = threading.Lock()
@@ -798,6 +814,8 @@ class PrinterLink(QtCore.QObject):
             self._set_homed(True)
         if offs is not None:
             self.offsets, self.calibrated = list(offs[0]), offs[1]
+            self.table_dz = list(offs[2]) if offs[2] is not None else None
+            self.table_mask = offs[3]
             self.offsets_changed.emit(self.offsets, self.calibrated)
         for b, st in states.items():
             self.state_changed.emit(b, st)
