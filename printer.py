@@ -338,6 +338,8 @@ class _Simulator(QtCore.QObject):
                     m.stop()
                 else:
                     m.move(d)
+            if "P" in kv:
+                m.target = float(kv["P"])
         elif c == "M140" and "S" in kv:
             self.bed_sp = int(float(kv["S"]))
 

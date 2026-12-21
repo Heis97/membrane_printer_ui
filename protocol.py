@@ -128,20 +128,37 @@ class Cmd:
 
     REQUEST_OFFSETS = "main M652"
 
-    # ── Стол: два мотора платы 2, всегда вместе ──
+    # ── Стол: два мотора платы 2 — вместе или по отдельности ──
+    # motors — индексы в config.TABLE_AXES (0, 1); None — оба. Команды идут прямо на плату
+    # (M587), сначала скорость всем, затем движение всем — моторы стартуют одновременно.
     @staticmethod
-    def table_step(dist: float, speed: float) -> list[str]:
-        """Оба мотора стола на dist мм (относительно)."""
-        res = []
-        for a in config.TABLE_AXES:
-            res.append(Cmd.motor_speed(a["board"], a["motor"], speed))
-        for a in config.TABLE_AXES:
-            res.append(Cmd.motor_move(a["board"], a["motor"], dist))
-        return res
+    def _table_axes(motors=None) -> list[dict]:
+        return [a for k, a in enumerate(config.TABLE_AXES) if motors is None or k in motors]
 
     @staticmethod
-    def table_stop() -> list[str]:
-        return [Cmd.motor_stop(a["board"], a["motor"]) for a in config.TABLE_AXES]
+    def table_step(dist: float, speed: float, motors=None) -> list[str]:
+        """Моторы стола на dist мм (относительно)."""
+        ax = Cmd._table_axes(motors)
+        return ([Cmd.motor_speed(a["board"], a["motor"], speed) for a in ax] +
+                [Cmd.motor_move(a["board"], a["motor"], dist) for a in ax])
+
+    @staticmethod
+    def table_motor_goto(mm: float, speed: float, motors=None) -> list[str]:
+        """Моторы стола в положение mm (M587 I<n> P<мм>)."""
+        ax = Cmd._table_axes(motors)
+        return ([Cmd.motor_speed(a["board"], a["motor"], speed) for a in ax] +
+                [f"{a['board']} M587 I{int(a['motor'])} P{float(mm):.4f}" for a in ax])
+
+    @staticmethod
+    def table_motor_home(speed: float, motors=None) -> list[str]:
+        """Базирование моторов стола: каждый до своего концевика, все одновременно."""
+        ax = Cmd._table_axes(motors)
+        return ([Cmd.motor_speed(a["board"], a["motor"], speed) for a in ax] +
+                [Cmd.motor_home(a["board"], a["motor"]) for a in ax])
+
+    @staticmethod
+    def table_stop(motors=None) -> list[str]:
+        return [Cmd.motor_stop(a["board"], a["motor"]) for a in Cmd._table_axes(motors)]
 
     TABLE_HOME = "main M654"
     TABLE_WORK = "main M653 W"

@@ -1,4 +1,4 @@
-"""Стол и гидравлика: стол (два мотора платы 2, только убрать / вернуть), термостол, реле насосов и клапанов."""
+"""Стол и гидравлика: стол (два мотора платы 2, вместе или по отдельности), термостол, реле насосов и клапанов."""
 from __future__ import annotations
 
 from PyQt5 import QtWidgets
@@ -11,14 +11,17 @@ from ..widgets import Card, HoldButton, Segmented, Stepper, Tile, ToggleButton, 
 from .components import BedCard, page_layout
 
 HOLD_MM = 100000.0              # «пока держишь»: ход заведомо больше, стоп — S0
+BOTH = "both"                   # выбор моторов стола: оба / 0 / 1
 
 
 class TablePanel(Card):
-    """Стол: два мотора платы 2 ходят всегда вместе. Только убрать / вернуть — в печати не участвует."""
+    """Стол: два мотора платы 2. Убрать / вернуть — оба вместе (через шлюз); ручное движение,
+    «в положение» и базирование — оба одновременно или один выбранный мотор (прямо на плату, M587)."""
 
     def __init__(self, ctx: Ctx):
-        super().__init__("Стол", "Плата 2, два мотора (порты X и Y) — всегда вместе. "
-                                 "Положения «рабочее» и «убран» — в настройках шлюза (table_work_mm, table_away_mm)")
+        super().__init__("Стол", "Плата 2, два мотора (порты X и Y). Ручное движение и базирование — "
+                                 "оба сразу или каждый мотор отдельно. Положения «рабочее» и «убран» — "
+                                 "в настройках шлюза (table_work_mm, table_away_mm)")
         self.ctx = ctx
         self.setStyleSheet(f"QFrame#Card {{ border-top: 6px solid {BRAND['magenta']}; }}")
         s = ctx.settings
@@ -42,9 +45,12 @@ class TablePanel(Card):
                               "main M653 W — оба мотора в table_work_mm"))
         main.addWidget(button("Убрать стол", "primary", lambda: ctx.link.send(Cmd.TABLE_AWAY),
                               "main M653 A — оба мотора в table_away_mm"))
-        main.addWidget(button("⌂  Базирование стола", None, lambda: ctx.link.send(Cmd.TABLE_HOME),
-                              "main M654 — каждый мотор до своего концевика"))
-        main.addWidget(button("■  Стоп стола", "danger", lambda: ctx.link.send_many(Cmd.table_stop())))
+        self.b_home = button("⌂  Базирование стола", None, self._home,
+                             "Выбранные моторы одновременно, каждый до своего концевика "
+                             "(num2 M587 I<n> H), со скоростью из поля «Скорость»")
+        main.addWidget(self.b_home)
+        main.addWidget(button("■  Стоп стола", "danger", lambda: ctx.link.send_many(Cmd.table_stop()),
+                              "Останавливает оба мотора, какой бы ни был выбран"))
         main.addStretch(1)
         main.addWidget(button("Прижать стол", None, lambda: ctx.link.send(Cmd.TABLE_CLAMP),
                               "main M655 1 — серво прижима (плата 2) в положение «закрыто»"))
@@ -52,24 +58,31 @@ class TablePanel(Card):
                               "main M655 0 — серво прижима в положение «открыто»"))
         self.add(main)
 
-        # ручное движение обоих моторов
+        # ручное движение: оба мотора или один
         g = QtWidgets.QGridLayout()
         g.setHorizontalSpacing(14)
         g.setVerticalSpacing(10)
-        g.addWidget(label("Скорость", "Muted"), 0, 0)
+        g.addWidget(label("Моторы", "Muted"), 0, 0)
+        self.motors = Segmented([("Оба вместе", BOTH)] +
+                                [(a["name"].split(",")[-1].strip().capitalize(), k)
+                                 for k, a in enumerate(config.TABLE_AXES)], BOTH)
+        self.motors.changed.connect(lambda _v: self._sync())
+        g.addWidget(self.motors, 0, 1)
+        r0 = 1
+        g.addWidget(label("Скорость", "Muted"), r0, 0)
         self.speed = Stepper(s.table_speed, config.TABLE_SPEED_MIN, config.TABLE_SPEED_MAX, 1.0,
                              f" {config.TABLE_UNIT}/с", 1)
         self.speed.valueChanged.connect(self._speed)
-        g.addWidget(self.speed, 0, 1)
-        g.addWidget(label("Режим", "Muted"), 1, 0)
+        g.addWidget(self.speed, r0, 1)
+        g.addWidget(label("Режим", "Muted"), r0 + 1, 0)
         self.mode = Segmented([("Пока держишь", "hold"), ("На шаг", "step")], "hold")
         self.mode.changed.connect(lambda _m: self._sync())
-        g.addWidget(self.mode, 1, 1)
-        g.addWidget(label("Шаг", "Muted"), 2, 0)
+        g.addWidget(self.mode, r0 + 1, 1)
+        g.addWidget(label("Шаг", "Muted"), r0 + 2, 0)
         self.step = Segmented([(f"{v:g} {config.TABLE_UNIT}", v) for v in config.TABLE_STEPS],
                               s.table_step if s.table_step in config.TABLE_STEPS else config.TABLE_STEPS[2])
         self.step.changed.connect(self._step)
-        g.addWidget(self.step, 2, 1)
+        g.addWidget(self.step, r0 + 2, 1)
         g.setColumnStretch(1, 1)
         self.add(g)
 
@@ -85,23 +98,35 @@ class TablePanel(Card):
         self.target = Stepper(0.0, config.TABLE_AXES[0]["min"], config.TABLE_AXES[0]["max"], 1.0,
                               f" {config.TABLE_UNIT}", 1)
         jog.addWidget(self.target, 1)
-        jog.addWidget(button("Переместить", None, lambda: ctx.link.send(Cmd.table_goto(self.target.value())),
-                             "main M653 <мм> — оба мотора в это положение"))
+        jog.addWidget(button("Переместить", None, self._goto,
+                             "Выбранные моторы в это положение (num2 M587 I<n> P<мм>), скорость из поля «Скорость»"))
         self.add(jog)
 
         ctx.link.state_changed.connect(self._on_state)
         self._sync()
 
+    def _sel(self):
+        """Выбранные моторы: None — оба, иначе [индекс]."""
+        v = self.motors.value()
+        return None if v in (None, BOTH) else [v]
+
     def _jog(self, pressed: bool, direction: int):
         s = self.ctx.settings
+        sel = self._sel()
         if self.mode.value() == "step":
             if pressed:
-                self.ctx.link.send_many(Cmd.table_step(direction * s.table_step, s.table_speed))
+                self.ctx.link.send_many(Cmd.table_step(direction * s.table_step, s.table_speed, sel))
             return
         if pressed:
-            self.ctx.link.send_many(Cmd.table_step(direction * HOLD_MM, s.table_speed))
+            self.ctx.link.send_many(Cmd.table_step(direction * HOLD_MM, s.table_speed, sel))
         else:
-            self.ctx.link.send_many(Cmd.table_stop())
+            self.ctx.link.send_many(Cmd.table_stop())       # отпустил — стоп обоих, на всякий случай
+
+    def _goto(self):
+        self.ctx.link.send_many(Cmd.table_motor_goto(self.target.value(), self.ctx.settings.table_speed, self._sel()))
+
+    def _home(self):
+        self.ctx.link.send_many(Cmd.table_motor_home(self.ctx.settings.table_speed, self._sel()))
 
     def _speed(self, v):
         self.ctx.settings.table_speed = float(v)
@@ -113,6 +138,11 @@ class TablePanel(Card):
 
     def _sync(self):
         self.step.setEnabled(self.mode.value() == "step")
+        sel = self._sel()
+        self.b_home.setText("⌂  Базирование стола" if sel is None
+                            else f"⌂  Базирование: мотор {sel[0] + 1}")
+        for k, t in enumerate(self.tiles):            # подсветить плитки выбранных моторов
+            t.setEnabled(sel is None or k in sel)
 
     def _on_state(self, board, st):
         if board == 2:
