@@ -152,13 +152,18 @@ class HeadCard(Card):
                       "Каретка поршня едет до концевика штока, затем серво зажимает шприц (main M624). "
                       "Шприца нет — каретка остановится на нижнем концевике без захвата")
         row.addWidget(grip)
+        self.add(row)
         if z_jog:
+            # Z этой головки — отдельной строкой: в одной строке с зажимом карточка шире трети
+            # экрана Full HD, и три головки в ряд не помещались
+            zr = QtWidgets.QHBoxLayout()
+            zr.setSpacing(10)
             self.z_up = HoldButton("▲ Z", lambda s: self._z(s, 1))
             self.z_dn = HoldButton("▼ Z", lambda s: self._z(s, -1))
             for b in (self.z_up, self.z_dn):
                 b.setToolTip("Z только этой головки")
-                row.addWidget(b)
-        self.add(row)
+                zr.addWidget(b, 1)
+            self.add(zr)
         if extrude:
             er = QtWidgets.QHBoxLayout()
             er.setSpacing(10)

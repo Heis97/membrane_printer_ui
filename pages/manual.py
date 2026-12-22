@@ -238,7 +238,7 @@ class ManualPage(QtWidgets.QWidget):
         _, lay = page_layout(self)
 
         row = QtWidgets.QHBoxLayout()
-        row.setSpacing(20)
+        row.setSpacing(16)
 
         jog = Card("Перемещение", "Z двигает все выбранные головки вместе")
         jog.setToolTip("«Пока держишь» — каретка движется, пока кнопка нажата.\n"
@@ -247,7 +247,7 @@ class ManualPage(QtWidgets.QWidget):
         xy, z = jog_handlers(ctx)
         jr = QtWidgets.QHBoxLayout()
         jr.setSpacing(16)
-        jr.addWidget(JogPad(xy, z, on_home=lambda: ctx.link.send_many(Cmd.home(ctx.heads.mask)), size=104, compact=True))
+        jr.addWidget(JogPad(xy, z, on_home=lambda: ctx.link.send_many(Cmd.home(ctx.heads.mask)), size=96, compact=True))
         jr.addWidget(JogSettings(ctx, stacked=True), 1)
         jog.add(jr)
         jog.body.addStretch(1)
