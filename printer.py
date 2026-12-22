@@ -573,17 +573,17 @@ class _Simulator(QtCore.QObject):
         tail1 = [mask] + cur + m + tool + [self.cur_sys] + z1 + e1
         tail2 = [self.table[0].pos, self.table[1].pos] + [self.zs[k].pos for k in range(3, 6)] + \
                 [self.es[k].pos for k in range(3, 6)]
-        laser = "1"
+        laser = "0"                                 # уровень входа лазера: «1» — перекрыт (laser_blocked_level 1)
         for k in range(config.N_HEADS):
             px, py = config.HEADS[k]["pitch"]
             if (abs(self.xy[0] + px - self.LASER_XY[0]) < 1 and abs(self.xy[1] + py - self.LASER_XY[1]) < 1
                     and self.zs[k].pos <= self.LASER_Z + self.true_off[k] + 1e-6):
-                laser = "0"
+                laser = "1"
         stage1 = 1 if self.homing[0] > 0 else 0
         stage2 = 1 if self.homing[1] > 0 else 0
         t100 = int(self.temp * 100)
         if send == 0:
-            v1 = [0, laser + "1", "00000000", 0, self._tick, "000", "00000000", "00000000", f"23{stage1}"]
+            v1 = [0, laser + laser, "00000000", 0, self._tick, "000", "00000000", "00000000", f"23{stage1}"]
             v2 = [0, "11", "00000000", 0, self._tick, "000", "00000000", "00000000", f"23{stage2}"]
         elif send == 1:
             v1 = [int(self.xy[0] * 80), int(self.xy[1] * 80)] + [int(z * 400) for z in z1] + [0] * 3

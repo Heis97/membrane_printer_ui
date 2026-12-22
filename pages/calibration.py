@@ -228,7 +228,8 @@ class CalibrationPage(QtWidgets.QWidget):
 
     def _on_state(self, board, st):
         if board == 1:
-            beam = st.laser()
+            ch, lvl = printer_settings.laser_config(self.ctx.settings)
+            beam = st.laser(ch, lvl)
             text = {None: "Луч лазера: нет данных", True: "Луч лазера: цел", False: "Луч лазера: перекрыт"}[beam]
             self.led_laser.set(beam is True, warn=beam is False)
             if self.led_laser.lbl.text() != text:

@@ -75,6 +75,30 @@ def default_path(settings: config.UserSettings) -> str:
     return os.path.join(os.path.dirname(gw), FILE_NAME)
 
 
+_laser_cache: dict = {"path": None, "mtime": None, "val": (0, 1)}
+
+
+def laser_config(settings: config.UserSettings) -> tuple[int, int]:
+    """(вход лазера калибровки calib_laser, laser_blocked_level) из settings_printer.json шлюза.
+    Файл перечитывается, только когда он изменился; нет файла — (0, 1)."""
+    path = default_path(settings)
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return 0, 1
+    c = _laser_cache
+    if c["path"] != path or c["mtime"] != mtime:
+        val = (0, 1)
+        try:
+            with open(path, encoding="utf-8-sig") as f:
+                d = json.load(f)
+            val = (1 if int(d.get("calib_laser", 0) or 0) == 1 else 0, int(d.get("laser_blocked_level", 1)))
+        except (OSError, ValueError, TypeError):
+            pass
+        c.update(path=path, mtime=mtime, val=val)
+    return c["val"]
+
+
 # ── Данные ───────────────────────────────────────────────────────────────────
 class SettingsModel:
     """settings_printer.json: чтение, проверка и запись значений с сохранением типов."""

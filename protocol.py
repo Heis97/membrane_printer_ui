@@ -339,7 +339,7 @@ class BoardState:
     waiting_time: int = 0
     waiting_temp: int = 0
     # send 0
-    lasers: str = ""           # «1» — луч цел (первая цифра — лазер калибровки сопел)
+    lasers: str = ""           # уровни входов лазеров 0 и 1 (перекрыт — когда равен laser_blocked_level)
     endstops: list = field(default_factory=lambda: [0] * 8)
     home_stage: int = 0        # стадия базирования (0 — не идёт)
     # send 2
@@ -368,9 +368,12 @@ class BoardState:
     def copy(self) -> "BoardState":
         return copy.deepcopy(self)
 
-    def laser(self) -> bool | None:
-        """Луч лазера калибровки: True — цел, False — перекрыт соплом, None — нет данных."""
-        return None if not self.lasers[:1].isdigit() else self.lasers[0] == "1"
+    def laser(self, channel: int = 0, blocked_level: int = 1) -> bool | None:
+        """Луч лазера калибровки на входе channel (0 — LASER_END1/PB6, 1 — LASER_END2/PB7):
+        True — цел, False — перекрыт соплом, None — нет данных. Плата присылает уровень входа как есть:
+        перекрыт — когда он равен laser_blocked_level (настройки шлюза)."""
+        c = self.lasers[channel:channel + 1]
+        return None if not c.isdigit() else int(c) != int(blocked_level)
 
 
 def _num(tok: str) -> float:
