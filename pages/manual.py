@@ -295,7 +295,10 @@ class ManualPage(QtWidgets.QWidget):
         zr = QtWidgets.QGridLayout()
         zr.setHorizontalSpacing(12)
         zr.setVerticalSpacing(12)
-        zr.addWidget(button("Установить 0 здесь", None, lambda: ctx.link.send(Cmd.SET_ZERO)), 0, 0)
+        zr.addWidget(button("Установить 0 здесь", None, self._set_zero,
+                            "Подведите сопла выбранных головок к точке печати (Z каждой — своими кнопками) и "
+                            "нажмите: здесь станет ноль, и каждая головка запомнит свою высоту. Печать "
+                            "переключается в ручную СК (без поправок AUTO)"), 0, 0)
         zr.addWidget(button("Перейти в 0", None, lambda: ctx.link.send(Cmd.MOVE_TO_ZERO)), 0, 1)
         zr.addWidget(button("Сбросить ноль", None, ctx.link.reset_zero,
                             "Ноль ручной СК — в ноль машины"), 1, 0)
@@ -317,6 +320,14 @@ class ManualPage(QtWidgets.QWidget):
         lay.addStretch(1)
 
         ctx.link.state_changed.connect(self._on_state)
+
+    def _set_zero(self):
+        # печатать от этого нуля: ручная СК, Z каждой головки — как выставили
+        if self.ctx.settings.autocalibration:
+            self.ctx.settings.autocalibration = False
+            self.ctx.settings.save()
+            self.ctx.link.send(Cmd.autocalibration(False))
+        self.ctx.link.send(Cmd.SET_ZERO)
 
     def _home_speed(self, v: float):
         self.ctx.settings.home_speed = round(float(v), 2)

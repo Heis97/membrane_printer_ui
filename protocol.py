@@ -280,7 +280,9 @@ class Cmd:
         return cmds
     MOVE_TO_ZERO = "main M615"
     LOAD_SETTINGS = "main M614"
-    SET_ZERO = "main M612 0 0 0 0 1 1 1 1"
+    # ноль ручной СК в текущей точке; девятое число 1 — шлюз запоминает и Z каждой выбранной головки:
+    # при печати в ручной СК каждая начинает со своей высоты, выставленной вручную
+    SET_ZERO = "main M612 0 0 0 0 1 1 1 1 1"
 
     @staticmethod
     def set_position(x: float, y: float, z: float) -> str:

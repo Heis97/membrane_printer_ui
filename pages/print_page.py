@@ -187,6 +187,7 @@ class PrintPage(QtWidgets.QWidget):
                                  "калибровки лазером, ноль — по подложке (G54). Выкл — ноль оператора (MANUAL)")
         self.chk_auto.setChecked(ctx.settings.autocalibration)
         self.chk_auto.toggled.connect(self._autocal)
+        ctx.link.zero_changed.connect(self._sync_auto)   # «Установить 0 здесь» выключает AUTO
         for w in (self.chk_ready, self.chk_auto):
             jc.add(w)
         self.bar = QtWidgets.QProgressBar()
@@ -281,6 +282,11 @@ class PrintPage(QtWidgets.QWidget):
 
     def _start(self):
         start_with_checks(self, self.ctx)
+
+    def _sync_auto(self):
+        self.chk_auto.blockSignals(True)
+        self.chk_auto.setChecked(self.ctx.settings.autocalibration)
+        self.chk_auto.blockSignals(False)
 
     def _autocal(self, on: bool):
         self.ctx.settings.autocalibration = on
