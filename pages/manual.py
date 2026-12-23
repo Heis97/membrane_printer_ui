@@ -31,13 +31,21 @@ def jog_handlers(ctx: Ctx):
         ctx.link.send_many(Cmd.jog_start(direction) if pressed else [Cmd.JOG_STOP])
 
     def z(direction: int, pressed: bool):
-        """Z всех выбранных головок вместе (шлюз раздаёт Z по маске M650, каждой — с поправкой)."""
+        """Z всех выбранных головок: каждая сдвигается на одно и то же расстояние от своего положения
+        (моторы напрямую, M587 S) — как кнопки Z в карточках. Через траекторию шлюза (G1 Z / M611)
+        Z задаётся абсолютно, «Z ведущей + поправка», и головки, сдвинутые по одной, рывком
+        возвращались бы к высоте ведущей. Перед следующим движением по траектории шлюз выровняет их сам."""
         s = ctx.settings
+        mask = ctx.heads.mask
+        v = min(s.jog_speed, config.Z_GROUP_SPEED_MAX)
         if s.jog_mode == "step":
             if pressed and step_ok():
-                ctx.link.send_many(Cmd.jog_step("Z", direction * s.jog_step, s.jog_speed))
+                ctx.link.send_many(Cmd.heads_z(mask, direction * s.jog_step, v))
             return
-        ctx.link.send_many(Cmd.jog_start(4 if direction > 0 else 5) if pressed else [Cmd.JOG_STOP])
+        if pressed:
+            ctx.link.send_many(Cmd.heads_z(mask, direction * config.Z_TRAVEL_HOLD, v))
+        else:
+            ctx.link.send_many(Cmd.heads_z_stop(mask))
 
     return xy, z
 

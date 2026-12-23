@@ -81,6 +81,18 @@ class Cmd:
         return [Cmd.motor_speed(h["board"], h["z"], speed), Cmd.motor_move(h["board"], h["z"], dist)]
 
     @staticmethod
+    def heads_z(mask: int, dist: float, speed: float) -> list[str]:
+        """Z всех головок маски на dist мм от их текущих положений: сначала скорости, затем ходы —
+        моторы трогаются почти одновременно. Взаимное положение головок не меняется."""
+        hs = [config.HEADS[n - 1] for n in config.heads_of(mask)]
+        return ([Cmd.motor_speed(h["board"], h["z"], speed) for h in hs] +
+                [Cmd.motor_move(h["board"], h["z"], dist) for h in hs])
+
+    @staticmethod
+    def heads_z_stop(mask: int) -> list[str]:
+        return [Cmd.motor_stop(config.HEADS[n - 1]["board"], config.HEADS[n - 1]["z"]) for n in config.heads_of(mask)]
+
+    @staticmethod
     def head_z_stop(n: int) -> str:
         h = config.HEADS[n - 1]
         return Cmd.motor_stop(h["board"], h["z"])
