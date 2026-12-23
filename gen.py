@@ -93,6 +93,7 @@ class GenParams:
     flow: float = 100.0          # коэффициент подачи, %
     z_lift: float = 2.0          # минимальный запас над фигурой, мм (если безопасная высота ниже)
     safe_z: float = 30.0         # безопасная высота переходов между лунками и смены головки, мм
+    end_z: float = 10.0          # высота в начале (подход к первой лунке) и в конце программы, мм
     substrate: str = "petri60"
     wells: list = field(default_factory=list)   # пусто = все лунки
     # STL
@@ -299,6 +300,8 @@ def generate(p: GenParams, model=None) -> str:
     # Переходы между лунками, смена головки и конец программы — на безопасной высоте над
     # поверхностью подложки: сопло не задевает стенки лунок и края чашки.
     z_travel = max(p.safe_z, top + p.z_lift)
+    # начало и конец — своя высота (не ниже запаса над фигурой): над верхом хода Z может не быть места
+    z_end = max(p.end_z, top + p.z_lift)
     fp, ft = p.speed * 60, p.travel_speed * 60
     title = SHAPES.get(p.shape, p.shape).replace("▭", "прямоуг.").replace("○", "круглая")
     g54 = config.G54_INDEX.get(p.substrate, 0)
@@ -307,9 +310,9 @@ def generate(p: GenParams, model=None) -> str:
            f"головки: {TOOL_MODES.get(p.tool_mode, p.tool_mode)}",
            f"; шприц Ø{p.syringe_d} мм, сопло Ø{p.nozzle_d} мм, подача {p.flow:g} % → E {p.e_per_mm:.6f} на 1 мм пути",
            "; после каждой T отсчёт E начинается с 0 — так считает шлюз",
-           f"; переходы между лунками на безопасной высоте Z{_f(z_travel)} мм",
+           f"; переходы между лунками на безопасной высоте Z{_f(z_travel)} мм; начало и конец — Z{_f(z_end)} мм",
            "G90", f"G54 X{g54}"]
-    st = {"e": 0.0, "x": None, "y": None, "z": None, "tool": None, "well": None}
+    st = {"e": 0.0, "x": None, "y": None, "z": None, "tool": None, "well": None, "started": False}
     epm = p.e_per_mm
 
     def lift():
@@ -348,9 +351,11 @@ def generate(p: GenParams, model=None) -> str:
                 # вверх → над лункой → вниз: по диагонали сопло задело бы стенки лунок.
                 # E явно: шлюз помнит последнее E из файла, а после T считает от нуля
                 e = f"E{st['e']:.5f}"                       # на первом движении участка
-                if st["z"] is None or abs(st["z"] - z_travel) > 1e-6:
-                    out.append(f"G0 Z{_f(z_travel)} {e} F{_f(ft)}")
-                    st["z"] = z_travel
+                zz = z_travel if st["started"] else z_end   # самый первый подход — на высоте начала
+                st["started"] = True
+                if st["z"] is None or abs(st["z"] - zz) > 1e-6:
+                    out.append(f"G0 Z{_f(zz)} {e} F{_f(ft)}")
+                    st["z"] = zz
                     e = ""
                 out.append(" ".join(v for v in (f"G0 X{_f(sx)} Y{_f(sy)}", e, f"F{_f(ft)}") if v))
                 out.append(f"G1 Z{_f(z)} F{_f(ft)}")
@@ -391,7 +396,8 @@ def generate(p: GenParams, model=None) -> str:
                 goto_well(well)
                 for L in range(n_layers):
                     print_layer(L, well)
-    lift()
+    if st["z"] is None or abs(st["z"] - z_end) > 1e-6:       # конец — на высоту конца
+        out.append(f"G0 Z{_f(z_end)} F{_f(ft)}")
     return "\n".join(out) + "\n"
 
 
