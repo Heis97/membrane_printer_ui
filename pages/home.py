@@ -11,7 +11,7 @@ from ..context import Ctx
 from ..job import Job
 from ..protocol import COORD_SYSTEMS_SHORT, Cmd, coord_system_name, coord_system_short
 from ..widgets import Card, ElidedLabel, Led, Pill, Tile, ValueLabel, button, label
-from .components import BedCard, HeadCard, HeadChips, page_layout, start_with_checks
+from .components import BedCard, HeadCard, HeadChips, home_commands, page_layout, start_with_checks
 
 
 class HomePage(QtWidgets.QWidget):
@@ -67,7 +67,7 @@ class HomePage(QtWidgets.QWidget):
             ready.add(w)
         ready.body.addStretch(1)
         rb = QtWidgets.QHBoxLayout()
-        rb.addWidget(button("⌂  Home", None, lambda: ctx.link.send_many(Cmd.home(ctx.heads.mask)),
+        rb.addWidget(button("⌂  Home", None, lambda: ctx.link.send_many(home_commands(ctx)),
                             "Базирование X, Y и Z выбранных головок (невыбранные головки не двигаются)"))
         rb.addWidget(button("Калибровка", None, lambda: ctx.navigate("calib")))
         ready.add(rb)

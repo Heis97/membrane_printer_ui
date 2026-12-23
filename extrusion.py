@@ -27,8 +27,13 @@ def travel_mm(volume_ul: float, ml: int) -> float:
 
 
 def speed_mm_s(rate_ml_min: float, ml: int) -> float:
-    """Скорость поршня для расхода, мм/с (1 мл/мин = 1000/60 мм³/с)."""
-    return rate_ml_min * 1000.0 / 60.0 / piston_area(ml)
+    """Скорость поршня для расхода, мм/с (1 мл/мин = 1000/60 мм³/с), не больше EXTRUDE_PISTON_MAX_MM_S."""
+    return min(rate_ml_min * 1000.0 / 60.0 / piston_area(ml), config.EXTRUDE_PISTON_MAX_MM_S)
+
+
+def max_rate_ml_min(ml: int) -> float:
+    """Наибольший расход шприца при пределе скорости поршня, мл/мин."""
+    return config.EXTRUDE_PISTON_MAX_MM_S * piston_area(ml) * 60.0 / 1000.0
 
 
 def duration_s(volume_ul: float, rate_ml_min: float) -> float:

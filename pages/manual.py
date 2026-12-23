@@ -7,7 +7,7 @@ from .. import config, extrusion
 from ..context import Ctx
 from ..protocol import Cmd, coord_system_name, coord_system_short
 from ..widgets import Card, ElidedLabel, HoldButton, JogPad, Segmented, Stepper, Tile, ValueLabel, button, label
-from .components import HeadCard, HeadChips, page_layout
+from .components import HeadCard, HeadChips, home_commands, page_layout
 
 _XY_AXES = {0: ("X", 1), 1: ("X", -1), 2: ("Y", 1), 3: ("Y", -1)}     # код M611 → ось, знак
 
@@ -176,11 +176,16 @@ class ExtrudeCard(Card):
             b.setEnabled(ok)
         vol_mode = self.ctx.settings.extrude_mode == "volume"
         self.volume.setEnabled(vol_mode)
+        lim = min((extrusion.max_rate_ml_min(self.ctx.settings.heads[n - 1].syringe_ml) for n in heads),
+                  default=0.0) if ok else 0.0
+        q = self.ctx.settings.extrude_rate
+        over = ok and q > lim
         if ok and vol_mode:
-            v, q = self.ctx.settings.extrude_volume, self.ctx.settings.extrude_rate
-            self.calc.setText(f"{extrusion.fmt_duration(extrusion.duration_s(v, q))} на головку")
+            v = self.ctx.settings.extrude_volume
+            t = extrusion.fmt_duration(extrusion.duration_s(v, min(q, lim)))
+            self.calc.setText(f"{t} на головку" + (f" · расход ограничен {lim:.1f} мл/мин" if over else ""))
         else:
-            self.calc.setText("")
+            self.calc.setText(f"расход ограничен {lim:.1f} мл/мин (предел поршня)" if over else "")
 
     def _press(self, pressed: bool, direction: int):
         s = self.ctx.settings
@@ -247,7 +252,7 @@ class ManualPage(QtWidgets.QWidget):
         xy, z = jog_handlers(ctx)
         jr = QtWidgets.QHBoxLayout()
         jr.setSpacing(16)
-        jr.addWidget(JogPad(xy, z, on_home=lambda: ctx.link.send_many(Cmd.home(ctx.heads.mask)), size=96, compact=True))
+        jr.addWidget(JogPad(xy, z, on_home=lambda: ctx.link.send_many(home_commands(ctx)), size=96, compact=True))
         jr.addWidget(JogSettings(ctx, stacked=True), 1)
         jog.add(jr)
         jog.body.addStretch(1)
@@ -268,6 +273,17 @@ class ManualPage(QtWidgets.QWidget):
         pos.add(self.m_lbl)
         pos.add(self.t_lbl)
         pos.body.addStretch(1)
+        hs = QtWidgets.QHBoxLayout()
+        hs.setSpacing(12)
+        hs.addWidget(label("Скорость Home, мм/с (Z)", "Muted"))
+        self.home_speed = Stepper(ctx.settings.home_speed, config.HOME_SPEED_MIN, config.HOME_SPEED_MAX,
+                                  0.5, " мм/с", 1)
+        self.home_speed.setToolTip("Скорость поиска концевиков Z при Home (все кнопки «Home»). Пульт ставит её "
+                                   "моторам Z на время Home и потом возвращает v_def из настроек шлюза. "
+                                   "X и Y ищутся со своей скоростью v_def1")
+        self.home_speed.valueChanged.connect(self._home_speed)
+        hs.addWidget(self.home_speed, 1)
+        pos.add(hs)
         zr = QtWidgets.QGridLayout()
         zr.setHorizontalSpacing(12)
         zr.setVerticalSpacing(12)
@@ -275,7 +291,7 @@ class ManualPage(QtWidgets.QWidget):
         zr.addWidget(button("Перейти в 0", None, lambda: ctx.link.send(Cmd.MOVE_TO_ZERO)), 0, 1)
         zr.addWidget(button("Сбросить ноль", None, ctx.link.reset_zero,
                             "Ноль ручной СК — в ноль машины"), 1, 0)
-        zr.addWidget(button("⌂  Home — базирование", "primary", lambda: ctx.link.send_many(Cmd.home(ctx.heads.mask)),
+        zr.addWidget(button("⌂  Home — базирование", "primary", lambda: ctx.link.send_many(home_commands(ctx)),
                             "X, Y и Z выбранных головок (невыбранные головки не двигаются)"), 1, 1)
         pos.add(zr)
         row.addWidget(pos, 1)
@@ -293,6 +309,10 @@ class ManualPage(QtWidgets.QWidget):
         lay.addStretch(1)
 
         ctx.link.state_changed.connect(self._on_state)
+
+    def _home_speed(self, v: float):
+        self.ctx.settings.home_speed = round(float(v), 2)
+        self.ctx.settings.save()
 
     def _on_state(self, board, st):
         if board != 1:

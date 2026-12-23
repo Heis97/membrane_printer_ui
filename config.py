@@ -136,15 +136,22 @@ LIGHT_LEVELS = [10, 25, 50, 75, 100]       # яркость, %
 FAN_SPEEDS = [20, 40, 60, 80, 100]         # скорость вентиляторов, %
 
 # ── Ручное перемещение сопла ───────────────────────────────────────────
-JOG_SPEED_MIN, JOG_SPEED_MAX, JOG_SPEED_DEFAULT = 0.1, 20.0, 10.0   # мм/с (M610)
+JOG_SPEED_MIN, JOG_SPEED_MAX, JOG_SPEED_DEFAULT = 0.1, 80.0, 10.0   # мм/с (M610): XY и Z выбранных головок
+# Home: скорость поиска концевиков Z, мм/с. Плата задаёт её делителем частоты шагов (M589 X<делитель>):
+# шаги/с = 104616 / (делитель + 1); X и Y после Z ищутся с тем же делителем, то есть быстрее во столько раз,
+# во сколько у них меньше шагов на мм (80 против 400 — в 5 раз). Прежний делитель 12 ≈ 20 мм/с по Z.
+HOME_SPEED_MIN, HOME_SPEED_MAX, HOME_SPEED_DEFAULT = 0.5, 20.0, 5.0
 JOG_STEPS = [0.01, 0.1, 0.5, 1.0, 5.0, 10.0, 20.0]
 Z_TRAVEL_HOLD = 100.0           # «пока держишь» для одной Z: ход заведомо больше, стоп — S0
 Z_SPEED_DEFAULT = 5.0           # мм/с, Z одной головки
 
 # ── Ручная экструзия ───────────────────────────────────────────────────
-EXTRUDE_RATE_MIN, EXTRUDE_RATE_MAX, EXTRUDE_RATE_DEFAULT = 0.001, 10.0, 0.1   # мл/мин
+EXTRUDE_RATE_MIN, EXTRUDE_RATE_MAX, EXTRUDE_RATE_DEFAULT = 0.001, 60.0, 0.1   # мл/мин
+# Предел скорости поршня, мм/с: мотор E — 1600 шагов/мм, 10 мм/с = 16 000 шагов/с. Больший расход
+# упирается в этот предел (для шприца 1 мл — около 10 мл/мин, 5 мл — около 68 мл/мин)
+EXTRUDE_PISTON_MAX_MM_S = 10.0
 EXTRUDE_RATE_STEP = 0.01
-EXTRUDE_RATE_PRESETS = [0.05, 0.1, 0.5, 1.0, 2.0, 5.0]
+EXTRUDE_RATE_PRESETS = [0.1, 0.5, 1.0, 5.0, 10.0, 30.0]
 EXTRUDE_VOLUMES_UL = [1, 5, 10, 50, 100, 500, 1000]
 
 # ── Коэффициенты печати (M618 скорость, M617 подача), % ───────────────
@@ -200,6 +207,7 @@ class UserSettings:
     jog_speed: float = JOG_SPEED_DEFAULT
     jog_step: float = 1.0
     jog_mode: str = "hold"          # "hold" — пока держишь, "step" — на шаг
+    home_speed: float = HOME_SPEED_DEFAULT   # скорость Home по Z, мм/с
     z_mode: str = "all"             # Z на «Ручном»: "all" — выбранные головки вместе, "one" — одна
     extrude_rate: float = EXTRUDE_RATE_DEFAULT
     extrude_mode: str = "hold"      # "hold" / "volume"

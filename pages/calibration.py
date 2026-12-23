@@ -11,7 +11,7 @@ from ..context import Ctx
 from ..protocol import Cmd
 from ..theme import C, head_color, styled
 from ..widgets import Card, Led, ToggleButton, ValueLabel, button, label
-from .components import HeadChips, page_layout
+from .components import HeadChips, home_commands, page_layout
 
 
 class CalibrationPage(QtWidgets.QWidget):
@@ -75,9 +75,9 @@ class CalibrationPage(QtWidgets.QWidget):
         mech = Card("Кинематика")
         self.led_home = Led("Home выполнен")
         mech.add(self.led_home)
-        mech.add(button("⌂  Home — базирование", "primary", lambda: ctx.link.send_many(Cmd.home(ctx.heads.mask)),
+        mech.add(button("⌂  Home — базирование", "primary", lambda: ctx.link.send_many(home_commands(ctx)),
                         "X, Y и Z выбранных головок (невыбранные головки не двигаются)"))
-        mech.add(button("⌂  Home всех осей", None, lambda: ctx.link.send_many(Cmd.HOME_ALL),
+        mech.add(button("⌂  Home всех осей", None, lambda: ctx.link.send_many(home_commands(ctx, all_axes=True)),
                         "Обе платы: Z всех шести головок, затем X, Y и стол — как раньше"))
         mech.add(button("Загрузить настройки в контроллер", None, lambda: ctx.link.send(Cmd.LOAD_SETTINGS),
                         "Шлюз перечитывает settings_printer.json и отправляет настройки моторов на платы"))

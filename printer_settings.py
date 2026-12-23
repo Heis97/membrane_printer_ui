@@ -75,6 +75,36 @@ def default_path(settings: config.UserSettings) -> str:
     return os.path.join(os.path.dirname(gw), FILE_NAME)
 
 
+_gw_cache: dict = {"path": None, "mtime": None, "data": {}}
+
+
+def gateway_json(settings: config.UserSettings) -> dict:
+    """settings_printer.json шлюза как словарь; перечитывается, только когда файл изменился. Нет файла — {}."""
+    path = default_path(settings)
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return {}
+    c = _gw_cache
+    if c["path"] != path or c["mtime"] != mtime:
+        data = {}
+        try:
+            with open(path, encoding="utf-8-sig") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            pass
+        c.update(path=path, mtime=mtime, data=data if isinstance(data, dict) else {})
+    return c["data"]
+
+
+def steps_per_mm(settings: config.UserSettings, board: int, motor: int, default: float) -> float:
+    try:
+        v = float(gateway_json(settings).get(f"steps_per_mm{board}", [])[motor])
+        return v if v > 0 else default
+    except (IndexError, TypeError, ValueError):
+        return default
+
+
 _laser_cache: dict = {"path": None, "mtime": None, "val": (0, 1)}
 
 

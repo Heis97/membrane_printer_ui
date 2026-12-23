@@ -114,7 +114,8 @@ class Cmd:
     # ── Какие головки печатают ──
     @staticmethod
     def print_mask(mask: int) -> str:
-        return f"main M650 {int(mask)}"
+        """Выбор головок без движения: по Z шлюз выровняет их перед первым перемещением."""
+        return f"main M650 {int(mask)} 0"
 
     # ── Калибровка высоты сопел лазером (луч вдоль X) ──
     @staticmethod
@@ -229,12 +230,24 @@ class Cmd:
     STOP_ALL = "main M700"
 
     # ── Базирование, нулевая точка, настройки ──
-    # X12 — делитель скорости поиска концевиков (как G28 в шлюзе): сначала Z, затем моторы 0 и 1.
+    # X<делитель> — скорость поиска концевиков (шаги/с = STEP_FREQ / (делитель + 1)): сначала Z, затем моторы 0 и 1.
     # K<маска> — только Z этих моторов платы (бит n = мотор n), Q0 — моторы 0/1 не базировать.
     HOME_ALL = ["num1 M589 X12", "num2 M589 X12"]       # все Z обеих плат, X, Y и стол
 
+    STEP_FREQ = 104616.18                               # частота прерывания шагов платы, Гц
+
     @staticmethod
-    def home(mask: int) -> list[str]:
+    def home_divider(speed_z: float, z_steps_per_mm: float = 400.0) -> int:
+        """Делитель M589 X для скорости поиска speed_z (мм/с) мотором Z с z_steps_per_mm шагов/мм."""
+        sps = max(1.0, float(speed_z) * float(z_steps_per_mm))
+        return max(1, int(round(Cmd.STEP_FREQ / sps)) - 1)
+
+    @staticmethod
+    def home_all(div: int = 12) -> list[str]:
+        return [f"num1 M589 X{int(div)}", f"num2 M589 X{int(div)}"]
+
+    @staticmethod
+    def home(mask: int, div: int = 12) -> list[str]:
         """Базирование X, Y и Z только выбранных головок (mask — как M650, бит 0 — головка 1).
         Плата 1: Z её выбранных головок, затем X, Y. Плата 2: Z её выбранных головок; стол —
         если config.HOME_TABLE (иначе у него своя кнопка). Плате без дел команда не отправляется."""
@@ -242,9 +255,10 @@ class Cmd:
         for n in config.heads_of(mask):
             h = config.HEADS[n - 1]
             zm[h["board"]] |= 1 << int(h["z"])
-        cmds = [f"num1 M589 X12 K{zm['num1']} Q1"]
+        d = int(div)
+        cmds = [f"num1 M589 X{d} K{zm['num1']} Q1"]
         if zm["num2"] or config.HOME_TABLE:
-            cmds.append(f"num2 M589 X12 K{zm['num2']} Q{1 if config.HOME_TABLE else 0}")
+            cmds.append(f"num2 M589 X{d} K{zm['num2']} Q{1 if config.HOME_TABLE else 0}")
         return cmds
     MOVE_TO_ZERO = "main M615"
     LOAD_SETTINGS = "main M614"

@@ -11,6 +11,35 @@ from ..theme import C, head_color, styled
 from ..widgets import Card, ElidedLabel, HoldButton, Segmented, Stepper, Tile, ToggleButton, button, label
 
 
+def home_commands(ctx: Ctx, all_axes: bool = False) -> list[str]:
+    """Home со скоростью Z из настроек пульта (home_speed, мм/с).
+
+    Пока идёт Home, плата разгоняет каждый мотор до его скорости V (v_def из settings_printer.json),
+    поэтому перед Home моторам Z базируемых головок ставится V = home_speed, а когда базирование платы
+    закончится (или по «Стоп»), пульт возвращает им v_def. Делитель M589 X — под ту же скорость.
+    all_axes — все Z обеих плат, X, Y и стол; иначе X, Y и Z выбранных головок."""
+    from .. import printer_settings
+    gw = printer_settings.gateway_json(ctx.settings)
+    v = float(ctx.settings.home_speed)
+    pre, restore = [], {}
+    for k, h in enumerate(config.HEADS):
+        if not all_axes and not ctx.heads.selected(k + 1):
+            continue
+        b, zm = int(h["board"][-1]), int(h["z"])
+        try:
+            v_def = float(gw.get(f"v_def{b}", [])[zm])
+        except (IndexError, TypeError, ValueError):
+            v_def = 10.5
+        pre.append(f"{h['board']} M587 I{zm} V{v:.3f}")
+        restore.setdefault(b, []).append(f"{h['board']} M587 I{zm} V{v_def:.3f}")
+    z_steps = printer_settings.steps_per_mm(ctx.settings, 1, int(config.HEADS[3]["z"]), 400.0)
+    div = Cmd.home_divider(v, z_steps)
+    home = Cmd.home_all(div) if all_axes else Cmd.home(ctx.heads.mask, div)
+    boards = {int(c.split()[0][-1]) for c in home}
+    ctx.link.home_speed_restore({b: cmds for b, cmds in restore.items() if b in boards})
+    return pre + home
+
+
 def page_scroll(inner: QtWidgets.QWidget) -> QtWidgets.QScrollArea:
     sa = QtWidgets.QScrollArea()
     sa.setWidgetResizable(True)

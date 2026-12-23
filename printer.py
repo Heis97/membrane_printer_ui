@@ -631,6 +631,10 @@ class PrinterLink(QtCore.QObject):
         self.last_rx: dict[int, float] = {}
         self._home_wait = 0.0
         self._home_seen_move = False
+        # скорость Home: после окончания базирования платы — вернуть моторам Z их V (v_def)
+        self._vrestore: dict[int, list[str]] = {}       # плата → команды возврата
+        self._vwait: dict[int, list] = {}               # плата → [время старта, моторы поехали]
+        self._vrestore_due: list[str] = []
         self._worker: _TcpWorker | None = None
         self._sim: _Simulator | None = None
         self.motion_lock = lambda: False
@@ -708,6 +712,17 @@ class PrinterLink(QtCore.QObject):
         elif c in ("main M700", "num1 M589 S"):
             with self._lock:
                 self._home_wait = 0.0
+                for b in list(self._vrestore):               # стоп — вернуть скорость сразу
+                    self._vrestore_due += self._vrestore.pop(b)
+                self._vwait.clear()
+
+    def home_speed_restore(self, restore: dict[int, list[str]]):
+        """Перед Home: какие команды отправить каждой плате, когда её базирование закончится."""
+        with self._lock:
+            for b, cmds in restore.items():
+                if cmds:
+                    self._vrestore[b] = list(cmds)
+                    self._vwait[b] = [time.monotonic(), False]
 
     def send_saved_settings(self):
         """После подключения — то, что шлюз не хранит: скорость, коэффициенты, СК, головки."""
@@ -771,6 +786,13 @@ class PrinterLink(QtCore.QObject):
                 st = parse_state_line(ln, self.states.get(board))
                 if not st:
                     continue
+                if board in self._vwait:
+                    w = self._vwait[board]
+                    if st.moving or st.home_stage:
+                        w[1] = True
+                    elif w[1] or time.monotonic() - w[0] > HOME_TIMEOUT_S:
+                        del self._vwait[board]
+                        self._vrestore_due += self._vrestore.pop(board, [])
                 if board == 1 and self._home_wait:
                     # Home выполнен, когда моторы после команды поехали и остановились
                     if st.moving or st.home_stage:
@@ -799,6 +821,7 @@ class PrinterLink(QtCore.QObject):
             self._raw.clear()
             homed_event = self._homed_event
             self._homed_event = False
+            vrestore, self._vrestore_due = self._vrestore_due, []
             up = list(self._upload) if self._upload_dirty else None
             self._upload_dirty = False
             offs = self._offsets_pending
@@ -812,6 +835,8 @@ class PrinterLink(QtCore.QObject):
             self.connected_changed.emit(conn)
         if homed_event:
             self._set_homed(True)
+        if vrestore:
+            self.send_many(vrestore, log=False)
         if offs is not None:
             self.offsets, self.calibrated = list(offs[0]), offs[1]
             self.table_dz = list(offs[2]) if offs[2] is not None else None
