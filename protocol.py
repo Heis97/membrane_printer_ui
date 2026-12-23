@@ -261,15 +261,21 @@ class Cmd:
     @staticmethod
     def home(mask: int, div: int = 12) -> list[str]:
         """Базирование X, Y и Z только выбранных головок (mask — как M650, бит 0 — головка 1).
-        Плата 1: Z её выбранных головок, затем X, Y. Плата 2: Z её выбранных головок; стол —
-        если config.HOME_TABLE (иначе у него своя кнопка). Плате без дел команда не отправляется."""
+        Плата 1: Z её выбранных головок, затем X, Y (M589 X K Q). Плата 2: Z её выбранных головок —
+        каждая своей командой M587 I<z> H (config.HOME_BOARD2_PER_MOTOR): прошивка платы 2 без K/Q
+        после Z базировала бы ещё и стол. Стол — если config.HOME_TABLE (иначе у него своя кнопка)."""
         zm = {"num1": 0, "num2": 0}
+        z2 = []
         for n in config.heads_of(mask):
             h = config.HEADS[n - 1]
             zm[h["board"]] |= 1 << int(h["z"])
+            if h["board"] == "num2":
+                z2.append(int(h["z"]))
         d = int(div)
         cmds = [f"num1 M589 X{d} K{zm['num1']} Q1"]
-        if zm["num2"] or config.HOME_TABLE:
+        if config.HOME_BOARD2_PER_MOTOR and not config.HOME_TABLE:
+            cmds += [f"num2 M587 I{z} H" for z in z2]
+        elif zm["num2"] or config.HOME_TABLE:
             cmds.append(f"num2 M589 X{d} K{zm['num2']} Q{1 if config.HOME_TABLE else 0}")
         return cmds
     MOVE_TO_ZERO = "main M615"

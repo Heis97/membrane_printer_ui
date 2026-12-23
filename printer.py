@@ -719,6 +719,8 @@ class PrinterLink(QtCore.QObject):
     def home_speed_restore(self, restore: dict[int, list[str]]):
         """Перед Home: какие команды отправить каждой плате, когда её базирование закончится."""
         with self._lock:
+            self._vrestore.clear()                        # новый Home заменяет прежний
+            self._vwait.clear()
             for b, cmds in restore.items():
                 if cmds:
                     self._vrestore[b] = list(cmds)
