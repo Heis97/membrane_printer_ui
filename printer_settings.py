@@ -51,7 +51,11 @@ PLANNER_SCALARS = [
     ("max_acs", "Максимальное ускорение"),
     ("max_r", "Радиус скругления"),
     ("min_dist", "Минимальное расстояние"),
+    ("backlash_x", "Люфт X (выборка при смене направления), мм"),
+    ("backlash_y", "Люфт Y (выборка при смене направления), мм"),
 ]
+# поля, которых может не быть в старом файле шлюза: показываются со значением по умолчанию
+DEFAULTS = {"backlash_x": 0.0, "backlash_y": 0.0}
 # Поля, которые есть в файле, но в окне не нужны: положение нуля теперь задают
 # программные пределы (soft_min/soft_max), шлюз home_pos на платы не отправляет.
 HIDDEN_KEYS = {"home_pos1", "home_pos2"}
@@ -141,6 +145,8 @@ class SettingsModel:
     def load(self) -> None:
         with open(self.path, "r", encoding="utf-8-sig") as f:
             self.data = json.load(f, object_pairs_hook=OrderedDict)
+        for k, v in DEFAULTS.items():
+            self.data.setdefault(k, v)
         self.changed.clear()
 
     def has(self, key: str) -> bool:
