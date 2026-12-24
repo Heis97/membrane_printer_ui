@@ -244,6 +244,16 @@ class GeneratorPage(QtWidgets.QWidget):
         self._add("syringe_d", "Внутр. Ø шприца", 2, 40, 0.05, " мм", 2, self.form2)
         self._add("nozzle_d", "Ø сопла", 0.1, 3, 0.05, " мм", 2, self.form2)
         self._add("flow", "Коэффициент подачи", 10, 300, 5, " %", 0, self.form2)
+        self._add("prime_start_ul", "Выборка хода в начале", 0, 500, 1, " мкл", 1, self.form2)
+        self.rows["prime_start_ul"][1].setToolTip(
+            "Мёртвый ход поршня: этот объём выдавливается, пока сопло опускается к первой точке — "
+            "в начале программы и после каждой смены головки")
+        self._add("prime_ul", "Подкачка в начале нити", 0, 50, 0.5, " мкл", 1, self.form2)
+        self.rows["prime_ul"][1].setToolTip(
+            "Дополнительный объём в начале каждой нити (контур, спираль, линия): материал начинает "
+            "выходить сразу, без кайм. Отдаётся на первых миллиметрах пути (поле ниже)")
+        self._add("prime_mm", "Подкачка на длине", 0.2, 20, 0.1, " мм", 1, self.form2)
+        self.rows["prime_mm"][1].setToolTip("Путь в начале нити, на котором отдаётся подкачка")
         self.e_info = ValueLabel("", "E на 1 мм пути: 0.000000 (ход поршня)", "Muted")
         self.e_info2 = ValueLabel("", "Сечение филамента 0.000 мм² · объём ≈ 00000 мкл", "Muted")
         par.add(self.e_info)
@@ -347,6 +357,7 @@ class GeneratorPage(QtWidgets.QWidget):
 
     def _e_text(self):
         vol = self.p.flow / 100.0 * self.p.strand_area * getattr(self, "_extrude_len", 0.0)   # мм³ = мкл
+        vol += getattr(self.p, "last_prime_ul", 0.0)       # выборка хода и подкачка нитей
         self.e_info.setText(f"E на 1 мм пути: {self.p.e_per_mm:.6f} (ход поршня)")
         self.e_info2.setText(f"Сечение филамента {self.p.strand_area:.3f} мм² · объём ≈ {vol:.0f} мкл · "
                              f"расход при печати {self.p.rate_ml_min:.3f} мл/мин")
@@ -413,7 +424,7 @@ class GeneratorPage(QtWidgets.QWidget):
         self.t_cmds.set(str(p.conversion.moves))
         self.t_len.set(f"{p.extrude_len:.0f} мм")
         self.t_time.set(gcode.fmt_duration(p.est_seconds))
-        e_total = self.p.e_per_mm * p.extrude_len
+        e_total = self.p.e_per_mm * p.extrude_len + self.p.e_of_ul(getattr(self.p, "last_prime_ul", 0.0))
         self._extrude_len = p.extrude_len
         self.t_e.set(f"{e_total:.2f} мм")
         self._e_text()

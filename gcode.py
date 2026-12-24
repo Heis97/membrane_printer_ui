@@ -253,7 +253,9 @@ def parse(text: str, mask: int | None = None) -> Program:
             p_abs = [lp[i] + off[i] for i in range(3)]
             e_abs = e_log + e_off
             if pos is not None:
-                extrude = e_abs - e_prev > 1e-9
+                # вертикальный ход с E (выборка хода поршня на спуске) — не нить: в длину и на 3D не идёт
+                moved_xy = icode in (2, 3) or abs(p_abs[0] - pos[0]) > 1e-9 or abs(p_abs[1] - pos[1]) > 1e-9
+                extrude = e_abs - e_prev > 1e-9 and moved_xy
                 pts = [p_abs] if icode in (0, 1) else _arc_points(pos, p_abs, args, icode == 2)
                 total = sum(math.dist(a, b) for a, b in zip([pos] + pts[:-1], pts)) or 0.0
                 a = pos

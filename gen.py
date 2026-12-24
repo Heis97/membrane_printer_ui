@@ -94,6 +94,10 @@ class GenParams:
     z_lift: float = 2.0          # минимальный запас над фигурой, мм (если безопасная высота ниже)
     safe_z: float = 30.0         # безопасная высота переходов между лунками и смены головки, мм
     end_z: float = 10.0          # высота в начале (подход к первой лунке) и в конце программы, мм
+    # мёртвый ход экструзии (E на месте шлюз не выполняет — объём отдаётся на движении)
+    prime_start_ul: float = 0.0  # выборка хода поршня в начале и после смены головки, мкл (на спуске к первой точке)
+    prime_ul: float = 0.0        # подкачка в начале каждой нити, мкл (на первых prime_mm пути)
+    prime_mm: float = 1.0        # путь, на котором отдаётся подкачка нити, мм
     substrate: str = "petri60"
     wells: list = field(default_factory=list)   # пусто = все лунки
     # STL
@@ -132,6 +136,11 @@ class GenParams:
     def rate_ml_min(self) -> float:
         """Расход при печати, мл/мин: скорость × сечение нити × подача (1 мм³ = 1 мкл)."""
         return self.speed * self.strand_area * self.flow / 100.0 * 60.0 / 1000.0
+
+    def e_of_ul(self, v: float) -> float:
+        """Объём, мкл (= мм³) → ход поршня E, мм (без коэффициента подачи)."""
+        a_syr = math.pi * self.syringe_d ** 2 / 4
+        return max(v, 0.0) / a_syr if a_syr > 0 else 0.0
 
     @property
     def e_per_mm(self) -> float:
@@ -311,9 +320,14 @@ def generate(p: GenParams, model=None) -> str:
            f"; шприц Ø{p.syringe_d} мм, сопло Ø{p.nozzle_d} мм, подача {p.flow:g} % → E {p.e_per_mm:.6f} на 1 мм пути",
            "; после каждой T отсчёт E начинается с 0 — так считает шлюз",
            f"; переходы между лунками на безопасной высоте Z{_f(z_travel)} мм; начало и конец — Z{_f(z_end)} мм",
+           f"; выборка хода поршня в начале и после T {p.prime_start_ul:g} мкл (на спуске); подкачка нити "
+           f"{p.prime_ul:g} мкл на первых {p.prime_mm:g} мм",
            "G90", f"G54 X{g54}"]
-    st = {"e": 0.0, "x": None, "y": None, "z": None, "tool": None, "well": None, "started": False}
+    st = {"e": 0.0, "x": None, "y": None, "z": None, "tool": None, "well": None, "started": False,
+          "prime_start": True, "prime_ul": 0.0}
     epm = p.e_per_mm
+    e_start = p.e_of_ul(p.prime_start_ul)        # выборка хода поршня: в начале и после каждой T
+    e_prime = p.e_of_ul(p.prime_ul)              # подкачка каждой нити
 
     def lift():
         """Вертикальный подъём на безопасную высоту (если сопло ещё не там)."""
@@ -328,7 +342,7 @@ def generate(p: GenParams, model=None) -> str:
             lift()
         out.append(f"T{t}")
         # после смены головки высота сопла неизвестна — следующий переход начнётся с подъёма
-        st.update(tool=t, e=0.0, x=None, y=None, z=None, well=None)
+        st.update(tool=t, e=0.0, x=None, y=None, z=None, well=None, prime_start=True)
 
     def goto_well(well: str):
         """Подъём на безопасную высоту перед переходом к другой лунке."""
@@ -358,7 +372,14 @@ def generate(p: GenParams, model=None) -> str:
                     st["z"] = zz
                     e = ""
                 out.append(" ".join(v for v in (f"G0 X{_f(sx)} Y{_f(sy)}", e, f"F{_f(ft)}") if v))
-                out.append(f"G1 Z{_f(z)} F{_f(ft)}")
+                if st["prime_start"] and e_start > 0:
+                    # мёртвый ход поршня выбирается, пока сопло опускается к первой точке
+                    st["e"] += e_start
+                    st["prime_ul"] += p.prime_start_ul
+                    out.append(f"G1 Z{_f(z)} E{st['e']:.5f} F{_f(ft)}")
+                else:
+                    out.append(f"G1 Z{_f(z)} F{_f(ft)}")
+                st["prime_start"] = False
             else:
                 if first:
                     out.append(f"G1 Z{_f(z)} F{_f(ft)}")
@@ -367,12 +388,30 @@ def generate(p: GenParams, model=None) -> str:
             st["z"] = z
             first = False
             st["x"], st["y"] = sx, sy
+            # подкачка нити: e_prime отдаётся равномерно на первых prime_mm пути (отрезок делится)
+            plen = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(path, path[1:]))
+            p_len = min(max(p.prime_mm, 0.1), plen) if e_prime > 0 else 0.0
+            if p_len > 0:
+                st["prime_ul"] += p.prime_ul
+            done = 0.0
             for (px, py) in path[1:]:
                 nx, ny = px + cx, py + cy
                 d = math.hypot(nx - st["x"], ny - st["y"])
                 if d < 1e-6:
                     continue
-                st["e"] += d * epm
+                rem = p_len - done
+                if 1e-6 < rem < d - 1e-6:
+                    # конец участка подкачки внутри отрезка — точка деления
+                    k = rem / d
+                    mx, my = st["x"] + (nx - st["x"]) * k, st["y"] + (ny - st["y"]) * k
+                    st["e"] += rem * epm + e_prime * rem / p_len
+                    out.append(f"G1 X{_f(mx)} Y{_f(my)} E{st['e']:.5f} F{_f(fp)}")
+                    st["x"], st["y"] = mx, my
+                    done += rem
+                    d -= rem
+                extra = e_prime * min(d, p_len - done) / p_len if p_len - done > 1e-9 else 0.0
+                done += d
+                st["e"] += d * epm + extra
                 out.append(f"G1 X{_f(nx)} Y{_f(ny)} E{st['e']:.5f} F{_f(fp)}")
                 st["x"], st["y"] = nx, ny
 
@@ -398,6 +437,7 @@ def generate(p: GenParams, model=None) -> str:
                     print_layer(L, well)
     if st["z"] is None or abs(st["z"] - z_end) > 1e-6:       # конец — на высоту конца
         out.append(f"G0 Z{_f(z_end)} F{_f(ft)}")
+    p.last_prime_ul = st["prime_ul"]          # для оценки объёма в окне генератора
     return "\n".join(out) + "\n"
 
 
